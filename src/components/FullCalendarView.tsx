@@ -1235,23 +1235,38 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
     const resultEvents: CalendarEventItem[] = [];
 
     expandedOccurrences.forEach((t) => {
-      const { time, cleanTitle } = extractTaskTitleAndTime(t.title, t.notes, templates, t.due);
+      const { time, cleanTitle } = extractTaskTitleAndTime(
+        t.title,
+        t.notes,
+        templates,
+        t.due,
+        t.originalTaskId || t.id,
+        t.time
+      );
       const currentDueStr = extractLocalDateStr(t.due);
       if (!currentDueStr) return;
 
-      // User requirement: w widoku każdego tygodnia ma być domyślnie widać zadania z podziałem na godziny
-      // If task has an explicit hour, use it; otherwise default to 09:00 so task is displayed with hourly breakdown
-      const effectiveTime = time || '09:00';
-      const [h, m] = effectiveTime.split(':').map(Number);
-      const safeH = isNaN(h) ? 9 : h;
-      const safeM = isNaN(m) ? 0 : m;
-      const endH = (safeH + Math.floor((safeM + 30) / 60)) % 24;
-      const endM = (safeM + 30) % 60;
-      const pad = (n: number) => String(n).padStart(2, '0');
-      const endTimeStr = `${pad(endH)}:${pad(endM)}`;
+      // Dla zadań całodniowych w kalendarzu nie pokazuj godziny:
+      // Jeśli zadanie ma przypisaną godzinę, tworzymy wpis z dateTime.
+      // W przeciwnym razie jest to zadanie całodniowe z datą (start.date / end.date) bez fałszywej godziny 09:00.
+      let start: { dateTime?: string; date?: string };
+      let end: { dateTime?: string; date?: string };
 
-      const start = { dateTime: `${currentDueStr}T${effectiveTime}:00` };
-      const end = { dateTime: `${currentDueStr}T${endTimeStr}:00` };
+      if (time) {
+        const [h, m] = time.split(':').map(Number);
+        const safeH = isNaN(h) ? 9 : h;
+        const safeM = isNaN(m) ? 0 : m;
+        const endH = (safeH + Math.floor((safeM + 30) / 60)) % 24;
+        const endM = (safeM + 30) % 60;
+        const pad = (n: number) => String(n).padStart(2, '0');
+        const endTimeStr = `${pad(endH)}:${pad(endM)}`;
+
+        start = { dateTime: `${currentDueStr}T${time}:00` };
+        end = { dateTime: `${currentDueStr}T${endTimeStr}:00` };
+      } else {
+        start = { date: currentDueStr };
+        end = { date: currentDueStr };
+      }
 
       // Check if task matches a template that has an assigned Google Calendar color (etykieta koloru)
       const matchedColorId = templateColorMap.get(cleanTitle.toLowerCase());
@@ -2920,8 +2935,8 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
               const dayEvents = eventsByDate[currentDayKey] || [];
               const isToday = currentDayKey === todayStr;
 
-              const allDayOrLongEvents = dayEvents.filter((ev) => isEventLongerThan24hOrAllDay(ev) || isCalendarTaskEvent(ev));
-              const timedEvents = dayEvents.filter((ev) => !isEventLongerThan24hOrAllDay(ev) && !isCalendarTaskEvent(ev));
+              const allDayOrLongEvents = dayEvents.filter((ev) => isEventLongerThan24hOrAllDay(ev) || !ev.start?.dateTime);
+              const timedEvents = dayEvents.filter((ev) => !isEventLongerThan24hOrAllDay(ev) && !!ev.start?.dateTime);
 
               // Current time marker calculation
               const now = new Date();
@@ -3235,7 +3250,7 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
               <div className="flex-1 grid grid-cols-7 divide-x divide-neutral-200 p-0.5 sm:p-1 min-w-0">
                 {weekDays.map(({ dateStr }) => {
                   const dayEvents = eventsByDate[dateStr] || [];
-                  const allDayEvents = dayEvents.filter((ev) => isEventLongerThan24hOrAllDay(ev) || isCalendarTaskEvent(ev));
+                  const allDayEvents = dayEvents.filter((ev) => isEventLongerThan24hOrAllDay(ev) || !ev.start?.dateTime);
 
                   return (
                     <div
@@ -3311,7 +3326,7 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
                   const isToday = dateStr === todayStr;
                   const dayEvents = eventsByDate[dateStr] || [];
                   const timedEvents = dayEvents.filter(
-                    (ev) => !isEventLongerThan24hOrAllDay(ev) && !isCalendarTaskEvent(ev) && !!ev.start.dateTime
+                    (ev) => !isEventLongerThan24hOrAllDay(ev) && !!ev.start?.dateTime
                   );
 
                   // Current time marker calculation
@@ -3529,7 +3544,7 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
                   <div className="flex-1 grid divide-x divide-neutral-200 p-0.5 sm:p-1 w-full min-w-0" style={gridStyle}>
                     {daysToRender.map(({ dateStr }) => {
                       const dayEvents = eventsByDate[dateStr] || [];
-                      const allDayEvents = dayEvents.filter((ev) => isEventLongerThan24hOrAllDay(ev) || isCalendarTaskEvent(ev));
+                      const allDayEvents = dayEvents.filter((ev) => isEventLongerThan24hOrAllDay(ev) || !ev.start?.dateTime);
 
                       return (
                         <div
@@ -3609,7 +3624,7 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
                       const isToday = dateStr === todayStr;
                       const dayEvents = eventsByDate[dateStr] || [];
                       const timedEvents = dayEvents.filter(
-                        (ev) => !isEventLongerThan24hOrAllDay(ev) && !isCalendarTaskEvent(ev) && !!ev.start.dateTime
+                        (ev) => !isEventLongerThan24hOrAllDay(ev) && !!ev.start?.dateTime
                       );
 
                       const now = new Date();

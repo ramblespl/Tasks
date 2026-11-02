@@ -363,28 +363,13 @@ export const CalendarCard: React.FC<CalendarCardProps> = ({
 
   // Helper to format event start time (same as in Harmonogram)
   const formatEventStartTime = (ev: CalendarEventItem): string => {
-    if (ev.start?.dateTime && !isEventLongerThan24hOrAllDay(ev)) {
-      const s = new Date(ev.start.dateTime);
-      const pad = (n: number) => String(n).padStart(2, '0');
-      return `${pad(s.getHours())}:${pad(s.getMinutes())}`;
+    // All-day events and all-day tasks have no hour (dla całodniowych nie pokazuj godziny)
+    if (isEventLongerThan24hOrAllDay(ev) || !ev.start?.dateTime) {
+      return '';
     }
-    // Check description for explicit hour (e.g. "Godzina wykonania: 18:00" or "⏰ Godzina rozpoczęcia: 18:00")
-    if (ev.description) {
-      const match = ev.description.match(/(?:⏰\s*)?Godzina(?:\s*wykonania|\s*rozpoczęcia)?:\s*(\d{1,2}:\d{2})/i);
-      if (match) return match[1];
-    }
-    // Check summary for leading hour (e.g. "18:00 - ...")
-    if (ev.summary) {
-      const match = ev.summary.match(/^(\d{1,2}:\d{2})\s*[-–]/);
-      if (match) return match[1];
-    }
-    // Check template match
-    if (templates && templates.length > 0 && ev.summary) {
-      const clean = cleanTaskTitle(ev.summary).toLowerCase();
-      const matchedTpl = templates.find((t) => cleanTaskTitle(t.title).toLowerCase() === clean);
-      if (matchedTpl?.time) return matchedTpl.time;
-    }
-    return '';
+    const s = new Date(ev.start.dateTime);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${pad(s.getHours())}:${pad(s.getMinutes())}`;
   };
 
   // Group events by date spanning multiple days if needed (same as Harmonogram view)
