@@ -183,6 +183,7 @@ export const CalendarCard: React.FC<CalendarCardProps> = ({
   const [eventStartTime, setEventStartTime] = useState('09:00');
   const [eventEndDate, setEventEndDate] = useState(getTodayDateString);
   const [eventEndTime, setEventEndTime] = useState('09:30');
+  const [eventDurationMinutes, setEventDurationMinutes] = useState<number>(30);
   const [eventLocation, setEventLocation] = useState('');
   const [eventDescription, setEventDescription] = useState('');
   const [eventColorId, setEventColorId] = useState<string>('');
@@ -200,12 +201,36 @@ export const CalendarCard: React.FC<CalendarCardProps> = ({
   const handleStartTimeChange = (newStartTime: string) => {
     setEventStartTime(newStartTime);
     const [h, m] = newStartTime.split(':').map(Number);
-    if (!isNaN(h) && !isNaN(m)) {
-      const totalMin = h * 60 + m + 30;
-      const endH = Math.floor(totalMin / 60) % 24;
-      const endM = totalMin % 60;
-      const pad = (n: number) => String(n).padStart(2, '0');
-      setEventEndTime(`${pad(endH)}:${pad(endM)}`);
+    if (isNaN(h) || isNaN(m)) return;
+
+    // Shift proposed end time according to the original duration of the event
+    const duration = eventDurationMinutes > 0 ? eventDurationMinutes : 30;
+    const startDateBase = eventStartDate || getTodayDateString();
+    const [year, month, day] = startDateBase.split('-').map(Number);
+    const startDt = new Date(year, (month || 1) - 1, day || 1, h, m, 0, 0);
+    const endDt = new Date(startDt.getTime() + duration * 60 * 1000);
+
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const newEndTime = `${pad(endDt.getHours())}:${pad(endDt.getMinutes())}`;
+    const newEndDate = `${endDt.getFullYear()}-${pad(endDt.getMonth() + 1)}-${pad(endDt.getDate())}`;
+
+    setEventEndTime(newEndTime);
+    setEventEndDate(newEndDate);
+  };
+
+  const handleEndTimeChange = (newEndTime: string) => {
+    setEventEndTime(newEndTime);
+    const [startH, startM] = (eventStartTime || '09:00').split(':').map(Number);
+    const [endH, endM] = newEndTime.split(':').map(Number);
+    if (!isNaN(startH) && !isNaN(startM) && !isNaN(endH) && !isNaN(endM)) {
+      const [sYear, sMonth, sDay] = (eventStartDate || getTodayDateString()).split('-').map(Number);
+      const [eYear, eMonth, eDay] = (eventEndDate || eventStartDate || getTodayDateString()).split('-').map(Number);
+      const sDt = new Date(sYear, (sMonth || 1) - 1, sDay || 1, startH, startM, 0, 0);
+      const eDt = new Date(eYear, (eMonth || 1) - 1, eDay || 1, endH, endM, 0, 0);
+      const diffMs = eDt.getTime() - sDt.getTime();
+      if (diffMs > 0) {
+        setEventDurationMinutes(Math.round(diffMs / (60 * 1000)));
+      }
     }
   };
 
@@ -512,6 +537,7 @@ export const CalendarCard: React.FC<CalendarCardProps> = ({
     setEventLocation('');
     setEventDescription('');
     setEventColorId('');
+    setEventDurationMinutes(30);
 
     // Task fields initialization
     setModalTaskTitle('');
@@ -629,6 +655,18 @@ export const CalendarCard: React.FC<CalendarCardProps> = ({
     setEventStartTime(s.time);
     setEventEndDate(s.isAllDay ? getInclusiveAllDayEndDate(s.date, event.end?.date) : (e.date || s.date));
     setEventEndTime(e.time);
+
+    // Calculate original event duration in minutes
+    if (!s.isAllDay && event.start?.dateTime) {
+      const sMs = new Date(event.start.dateTime).getTime();
+      const eMs = event.end?.dateTime ? new Date(event.end.dateTime).getTime() : sMs;
+      const diffMs = eMs - sMs;
+      const duration = diffMs > 0 ? Math.round(diffMs / (60 * 1000)) : 30;
+      setEventDurationMinutes(duration);
+    } else {
+      setEventDurationMinutes(30);
+    }
+
     setShowEventModal(true);
   };
 
@@ -682,6 +720,18 @@ export const CalendarCard: React.FC<CalendarCardProps> = ({
     setEventStartTime(s.time);
     setEventEndDate(s.isAllDay ? getInclusiveAllDayEndDate(s.date, event.end?.date) : (e.date || s.date));
     setEventEndTime(e.time);
+
+    // Calculate original event duration in minutes
+    if (!s.isAllDay && event.start?.dateTime) {
+      const sMs = new Date(event.start.dateTime).getTime();
+      const eMs = event.end?.dateTime ? new Date(event.end.dateTime).getTime() : sMs;
+      const diffMs = eMs - sMs;
+      const duration = diffMs > 0 ? Math.round(diffMs / (60 * 1000)) : 30;
+      setEventDurationMinutes(duration);
+    } else {
+      setEventDurationMinutes(30);
+    }
+
     setShowEventModal(true);
   };
 
@@ -2600,9 +2650,20 @@ export const CalendarCard: React.FC<CalendarCardProps> = ({
                         type="date"
                         value={eventStartDate}
                         onChange={(e) => {
-                          setEventStartDate(e.target.value);
-                          if (eventEndDate && e.target.value > eventEndDate) {
-                            setEventEndDate(e.target.value);
+                          const newStartDate = e.target.value;
+                          setEventStartDate(newStartDate);
+                          if (!eventIsAllDay) {
+                            const duration = eventDurationMinutes > 0 ? eventDurationMinutes : 30;
+                            const [h, m] = (eventStartTime || '09:00').split(':').map(Number);
+                            if (newStartDate && !isNaN(h) && !isNaN(m)) {
+                              const [year, month, day] = newStartDate.split('-').map(Number);
+                              const startDt = new Date(year, (month || 1) - 1, day || 1, h, m, 0, 0);
+                              const endDt = new Date(startDt.getTime() + duration * 60 * 1000);
+                              const pad = (n: number) => String(n).padStart(2, '0');
+                              setEventEndDate(`${endDt.getFullYear()}-${pad(endDt.getMonth() + 1)}-${pad(endDt.getDate())}`);
+                            }
+                          } else if (eventEndDate && newStartDate > eventEndDate) {
+                            setEventEndDate(newStartDate);
                           }
                         }}
                         className="w-full text-xs sm:text-sm border border-neutral-300 rounded-lg p-2 focus:ring-2 focus:ring-blue-500 focus:outline-none bg-white"
@@ -2648,7 +2709,7 @@ export const CalendarCard: React.FC<CalendarCardProps> = ({
                           <AndroidTimePickerField
                             label="Godzina zakończenia"
                             value={eventEndTime}
-                            onChange={(newTime) => setEventEndTime(newTime)}
+                            onChange={(newTime) => handleEndTimeChange(newTime)}
                             title="Godzina zakończenia wydarzenia"
                           />
                         </div>

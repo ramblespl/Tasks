@@ -366,6 +366,7 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
   const [eventLocation, setEventLocation] = useState('');
   const [eventDescription, setEventDescription] = useState('');
   const [eventColorId, setEventColorId] = useState<string>('7');
+  const [eventDurationMinutes, setEventDurationMinutes] = useState<number>(30);
   const [isSavingEvent, setIsSavingEvent] = useState(false);
   const [eventModalError, setEventModalError] = useState<string | null>(null);
 
@@ -488,12 +489,36 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
   const handleStartTimeChange = (newStartTime: string) => {
     setEventStartTime(newStartTime);
     const [h, m] = newStartTime.split(':').map(Number);
-    if (!isNaN(h) && !isNaN(m)) {
-      const totalMin = h * 60 + m + 30;
-      const endH = Math.floor(totalMin / 60) % 24;
-      const endM = totalMin % 60;
-      const pad = (n: number) => String(n).padStart(2, '0');
-      setEventEndTime(`${pad(endH)}:${pad(endM)}`);
+    if (isNaN(h) || isNaN(m)) return;
+
+    // Shift proposed end time according to the original duration of the event
+    const duration = eventDurationMinutes > 0 ? eventDurationMinutes : 30;
+    const startDateBase = eventStartDate || toDateString(new Date());
+    const [year, month, day] = startDateBase.split('-').map(Number);
+    const startDt = new Date(year, (month || 1) - 1, day || 1, h, m, 0, 0);
+    const endDt = new Date(startDt.getTime() + duration * 60 * 1000);
+
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const newEndTime = `${pad(endDt.getHours())}:${pad(endDt.getMinutes())}`;
+    const newEndDate = `${endDt.getFullYear()}-${pad(endDt.getMonth() + 1)}-${pad(endDt.getDate())}`;
+
+    setEventEndTime(newEndTime);
+    setEventEndDate(newEndDate);
+  };
+
+  const handleEndTimeChange = (newEndTime: string) => {
+    setEventEndTime(newEndTime);
+    const [startH, startM] = (eventStartTime || '09:00').split(':').map(Number);
+    const [endH, endM] = newEndTime.split(':').map(Number);
+    if (!isNaN(startH) && !isNaN(startM) && !isNaN(endH) && !isNaN(endM)) {
+      const [sYear, sMonth, sDay] = (eventStartDate || toDateString(new Date())).split('-').map(Number);
+      const [eYear, eMonth, eDay] = (eventEndDate || eventStartDate || toDateString(new Date())).split('-').map(Number);
+      const sDt = new Date(sYear, (sMonth || 1) - 1, sDay || 1, startH, startM, 0, 0);
+      const eDt = new Date(eYear, (eMonth || 1) - 1, eDay || 1, endH, endM, 0, 0);
+      const diffMs = eDt.getTime() - sDt.getTime();
+      if (diffMs > 0) {
+        setEventDurationMinutes(Math.round(diffMs / (60 * 1000)));
+      }
     }
   };
 
@@ -900,6 +925,7 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
     setEventLocation('');
     setEventDescription('');
     setEventColorId(''); // Default Google Calendar color (matching Pulpit)
+    setEventDurationMinutes(30);
     setEventModalError(null);
     setShowEventModal(true);
   };
@@ -994,12 +1020,18 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
       const pad = (n: number) => String(n).padStart(2, '0');
       setEventStartTime(`${pad(s.getHours())}:${pad(s.getMinutes())}`);
       setEventEndTime(`${pad(e.getHours())}:${pad(e.getMinutes())}`);
+
+      // Calculate original event duration in minutes
+      const diffMs = e.getTime() - s.getTime();
+      const duration = diffMs > 0 ? Math.round(diffMs / (60 * 1000)) : 30;
+      setEventDurationMinutes(duration);
     } else {
       const sDate = event.start.date || toDateString(new Date());
       setEventStartDate(sDate);
       setEventEndDate(getInclusiveAllDayEndDate(sDate, event.end?.date));
       setEventStartTime('09:00');
       setEventEndTime('09:30');
+      setEventDurationMinutes(30);
     }
 
     setEventLocation(event.location || '');
@@ -1030,12 +1062,18 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
       const pad = (n: number) => String(n).padStart(2, '0');
       setEventStartTime(`${pad(s.getHours())}:${pad(s.getMinutes())}`);
       setEventEndTime(`${pad(e.getHours())}:${pad(e.getMinutes())}`);
+
+      // Calculate original event duration in minutes
+      const diffMs = e.getTime() - s.getTime();
+      const duration = diffMs > 0 ? Math.round(diffMs / (60 * 1000)) : 30;
+      setEventDurationMinutes(duration);
     } else {
       const sDate = event.start.date || toDateString(new Date());
       setEventStartDate(sDate);
       setEventEndDate(getInclusiveAllDayEndDate(sDate, event.end?.date));
       setEventStartTime('09:00');
       setEventEndTime('09:30');
+      setEventDurationMinutes(30);
     }
 
     setEventLocation(event.location || '');
@@ -4426,9 +4464,19 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
                       type="date"
                       value={eventStartDate}
                       onChange={(e) => {
-                        setEventStartDate(e.target.value);
-                        if (eventEndDate && e.target.value > eventEndDate) {
-                          setEventEndDate(e.target.value);
+                        const newStartDate = e.target.value;
+                        setEventStartDate(newStartDate);
+                        if (!eventIsAllDay) {
+                          const duration = eventDurationMinutes > 0 ? eventDurationMinutes : 30;
+                          const [h, m] = (eventStartTime || '09:00').split(':').map(Number);
+                          if (newStartDate && !isNaN(h) && !isNaN(m)) {
+                            const [year, month, day] = newStartDate.split('-').map(Number);
+                            const startDt = new Date(year, (month || 1) - 1, day || 1, h, m, 0, 0);
+                            const endDt = new Date(startDt.getTime() + duration * 60 * 1000);
+                            setEventEndDate(toDateString(endDt));
+                          }
+                        } else if (eventEndDate && newStartDate > eventEndDate) {
+                          setEventEndDate(newStartDate);
                         }
                       }}
                       className="w-full text-xs sm:text-sm border border-neutral-300 rounded-lg p-2 focus:ring-2 focus:ring-blue-500 focus:outline-none bg-white"
@@ -4462,7 +4510,7 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
                         <AndroidTimePickerField
                           label="Godzina zakończenia"
                           value={eventEndTime}
-                          onChange={(newTime) => setEventEndTime(newTime)}
+                          onChange={(newTime) => handleEndTimeChange(newTime)}
                           title="Godzina zakończenia wydarzenia"
                         />
                       </div>
