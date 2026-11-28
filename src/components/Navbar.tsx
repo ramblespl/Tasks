@@ -13,6 +13,8 @@ import {
   History,
   Trash2,
   Smartphone,
+  ChevronDown,
+  Check,
 } from 'lucide-react';
 import { useUndo } from '../context/UndoContext';
 import { GoogleUser, CalendarListItem, GoogleTaskList } from '../types';
@@ -49,7 +51,9 @@ export const Navbar: React.FC<NavbarProps> = ({
 }) => {
   const { undoStack, redoStack, canUndo, canRedo, undo, redo, isPerformingUndo, clearHistory } = useUndo();
   const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [showMobileNavMenu, setShowMobileNavMenu] = useState(false);
   const historyRef = useRef<HTMLDivElement>(null);
+  const mobileNavMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const handleOutsideClick = (e: MouseEvent) => {
@@ -63,29 +67,235 @@ export const Navbar: React.FC<NavbarProps> = ({
     }
   }, [showHistoryModal]);
 
+  useEffect(() => {
+    const handleOutsideClick = (e: MouseEvent | TouchEvent) => {
+      if (mobileNavMenuRef.current && !mobileNavMenuRef.current.contains(e.target as Node)) {
+        setShowMobileNavMenu(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowMobileNavMenu(false);
+      }
+    };
+    if (showMobileNavMenu) {
+      document.addEventListener('mousedown', handleOutsideClick);
+      document.addEventListener('touchstart', handleOutsideClick);
+      document.addEventListener('keydown', handleKeyDown);
+      return () => {
+        document.removeEventListener('mousedown', handleOutsideClick);
+        document.removeEventListener('touchstart', handleOutsideClick);
+        document.removeEventListener('keydown', handleKeyDown);
+      };
+    }
+  }, [showMobileNavMenu]);
+
+  const activeTabLabel =
+    activeTab === 'calendar'
+      ? 'Kalendarz'
+      : activeTab === 'tasks'
+      ? 'Zadania'
+      : activeTab === 'templates'
+      ? 'Szablony'
+      : 'Pulpit';
+
   return (
     <header className="bg-white/95 backdrop-blur-md border-b border-neutral-200 sticky top-0 z-40 w-full shadow-xs">
       <div className="max-w-7xl mx-auto px-2 sm:px-4 md:px-6 lg:px-8 w-full">
         {/* Main top row */}
         <div className="flex items-center justify-between min-h-[52px] sm:h-16 py-1.5 sm:py-0 gap-1.5 sm:gap-3 w-full">
-          {/* Logo & Title */}
-          <div className="flex items-center space-x-2 sm:space-x-3 shrink-0">
-            <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-blue-600 flex items-center justify-center text-white shadow-sm shadow-blue-500/20">
-              <Plane className="w-4 h-4 sm:w-5 sm:h-5 -rotate-45" />
-            </div>
-            <div>
-              <div className="flex items-center space-x-1.5 sm:space-x-2">
-                <h1 className="text-sm sm:text-base lg:text-lg font-bold text-neutral-900 tracking-tight whitespace-nowrap">
-                  Zadania
-                </h1>
-                <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200">
-                  Google Workspace
-                </span>
+          {/* Logo & Title (+ Mobile dropdown navigation menu under app name) */}
+          <div className="relative shrink-0" ref={mobileNavMenuRef}>
+            {user && onSelectTab ? (
+              <>
+                <button
+                  type="button"
+                  id="btn-mobile-app-nav-menu"
+                  onClick={() => setShowMobileNavMenu((prev) => !prev)}
+                  className="lg:hidden flex items-center space-x-2 sm:space-x-3 text-left rounded-xl py-1 pr-2 pl-0.5 hover:bg-neutral-100/80 active:bg-neutral-200/70 transition cursor-pointer"
+                  aria-expanded={showMobileNavMenu}
+                  aria-haspopup="menu"
+                  title="Otwórz menu nawigacji (Pulpit, Kalendarz, Zadania, Szablony)"
+                >
+                  <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-blue-600 flex items-center justify-center text-white shadow-sm shadow-blue-500/20 shrink-0">
+                    <Plane className="w-4 h-4 sm:w-5 sm:h-5 -rotate-45" />
+                  </div>
+                  <div>
+                    <div className="flex items-center space-x-1">
+                      <h1 className="text-sm sm:text-base font-bold text-neutral-900 tracking-tight whitespace-nowrap">
+                        Zadania
+                      </h1>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 text-neutral-500 transition-transform duration-150 ${
+                          showMobileNavMenu ? 'rotate-180 text-blue-600' : ''
+                        }`}
+                      />
+                    </div>
+                    <p className="text-[10px] font-semibold text-blue-600 leading-none mt-0.5">
+                      {activeTabLabel}
+                    </p>
+                  </div>
+                </button>
+
+                {/* Desktop static Logo & Title */}
+                <div className="hidden lg:flex items-center space-x-3 shrink-0">
+                  <div className="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center text-white shadow-sm shadow-blue-500/20">
+                    <Plane className="w-5 h-5 -rotate-45" />
+                  </div>
+                  <div>
+                    <div className="flex items-center space-x-2">
+                      <h1 className="text-base lg:text-lg font-bold text-neutral-900 tracking-tight whitespace-nowrap">
+                        Zadania
+                      </h1>
+                      <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200">
+                        Google Workspace
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-neutral-500 hidden xl:block leading-none">
+                      Kalendarz &amp; Zadania Google
+                    </p>
+                  </div>
+                </div>
+
+                {/* Mobile dropdown menu with Pulpit / Kalendarz / Zadania / Szablony */}
+                {showMobileNavMenu && (
+                  <div
+                    role="menu"
+                    aria-label="Nawigacja aplikacji"
+                    className="lg:hidden absolute left-0 top-full mt-1.5 w-56 bg-white rounded-2xl shadow-xl border border-neutral-200 p-1.5 z-50 animate-in fade-in zoom-in-95 space-y-0.5"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      id="tab-nav-dashboard-mobile"
+                      onClick={() => {
+                        onSelectTab('dashboard');
+                        setShowMobileNavMenu(false);
+                      }}
+                      className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                        activeTab === 'dashboard'
+                          ? 'bg-blue-50 text-blue-700 font-bold'
+                          : 'text-neutral-700 hover:bg-neutral-100'
+                      }`}
+                    >
+                      <span className="flex items-center space-x-2.5">
+                        <LayoutDashboard className="w-4 h-4 text-blue-600 shrink-0" />
+                        <span>Pulpit</span>
+                      </span>
+                      {activeTab === 'dashboard' && <Check className="w-3.5 h-3.5 text-blue-600 shrink-0" />}
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      id="tab-nav-calendar-mobile"
+                      onClick={() => {
+                        onSelectTab('calendar');
+                        setShowMobileNavMenu(false);
+                      }}
+                      className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                        activeTab === 'calendar'
+                          ? 'bg-blue-50 text-blue-700 font-bold'
+                          : 'text-neutral-700 hover:bg-neutral-100'
+                      }`}
+                    >
+                      <span className="flex items-center space-x-2.5">
+                        <Calendar className="w-4 h-4 text-blue-600 shrink-0" />
+                        <span>Kalendarz</span>
+                      </span>
+                      <span className="flex items-center space-x-1.5">
+                        {eventsCount > 0 && (
+                          <span
+                            className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold ${
+                              activeTab === 'calendar'
+                                ? 'bg-blue-100 text-blue-800'
+                                : 'bg-neutral-200 text-neutral-700'
+                            }`}
+                          >
+                            {eventsCount}
+                          </span>
+                        )}
+                        {activeTab === 'calendar' && <Check className="w-3.5 h-3.5 text-blue-600 shrink-0" />}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      id="tab-nav-tasks-mobile"
+                      onClick={() => {
+                        onSelectTab('tasks');
+                        setShowMobileNavMenu(false);
+                      }}
+                      className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                        activeTab === 'tasks'
+                          ? 'bg-emerald-50 text-emerald-700 font-bold'
+                          : 'text-neutral-700 hover:bg-neutral-100'
+                      }`}
+                    >
+                      <span className="flex items-center space-x-2.5">
+                        <ListTodo className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>Zadania</span>
+                      </span>
+                      <span className="flex items-center space-x-1.5">
+                        {tasksCount !== undefined && tasksCount > 0 && (
+                          <span
+                            className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold ${
+                              activeTab === 'tasks'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-neutral-200 text-neutral-700'
+                            }`}
+                          >
+                            {tasksCount}
+                          </span>
+                        )}
+                        {activeTab === 'tasks' && <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      id="tab-nav-templates-mobile"
+                      onClick={() => {
+                        onSelectTab('templates');
+                        setShowMobileNavMenu(false);
+                      }}
+                      className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                        activeTab === 'templates'
+                          ? 'bg-indigo-50 text-indigo-700 font-bold'
+                          : 'text-neutral-700 hover:bg-neutral-100'
+                      }`}
+                    >
+                      <span className="flex items-center space-x-2.5">
+                        <Layers className="w-4 h-4 text-indigo-600 shrink-0" />
+                        <span>Szablony</span>
+                      </span>
+                      {activeTab === 'templates' && <Check className="w-3.5 h-3.5 text-indigo-600 shrink-0" />}
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="flex items-center space-x-2 sm:space-x-3 shrink-0">
+                <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-blue-600 flex items-center justify-center text-white shadow-sm shadow-blue-500/20">
+                  <Plane className="w-4 h-4 sm:w-5 sm:h-5 -rotate-45" />
+                </div>
+                <div>
+                  <div className="flex items-center space-x-1.5 sm:space-x-2">
+                    <h1 className="text-sm sm:text-base lg:text-lg font-bold text-neutral-900 tracking-tight whitespace-nowrap">
+                      Zadania
+                    </h1>
+                    <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200">
+                      Google Workspace
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-neutral-500 hidden xl:block leading-none">
+                    Kalendarz &amp; Zadania Google
+                  </p>
+                </div>
               </div>
-              <p className="text-[11px] text-neutral-500 hidden xl:block leading-none">
-                Kalendarz &amp; Zadania Google
-              </p>
-            </div>
+            )}
           </div>
 
           {/* Desktop Center: Navigation Tabs (widoczne na ekranach lg i większych) */}
@@ -375,101 +585,8 @@ export const Navbar: React.FC<NavbarProps> = ({
               </button>
             </>
           )}
-        </div>
-      </div>
-
-        {/* Mobile Navigation bar: szerokość paska wyboru sekcji dostosowana do ekranu, bez obcinania */}
-        {user && onSelectTab && (
-          <div className="lg:hidden w-full pb-1.5 pt-0.5">
-            <nav className="w-full grid grid-cols-4 gap-1 bg-neutral-100/90 p-1 rounded-xl border border-neutral-250">
-              <button
-                type="button"
-                id="tab-nav-dashboard-mobile"
-                onClick={() => onSelectTab('dashboard')}
-                className={`flex flex-col sm:flex-row items-center justify-center space-y-0.5 sm:space-y-0 sm:space-x-1 px-1 py-1 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition cursor-pointer ${
-                  activeTab === 'dashboard'
-                    ? 'bg-white text-neutral-900 shadow-2xs border border-neutral-200/80 font-bold'
-                    : 'text-neutral-600 hover:text-neutral-900 hover:bg-neutral-200/50'
-                }`}
-                title="Pulpit główny (skrót: p)"
-              >
-                <LayoutDashboard className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                <span className="truncate">Pulpit</span>
-              </button>
-
-              <button
-                type="button"
-                id="tab-nav-calendar-mobile"
-                onClick={() => onSelectTab('calendar')}
-                className={`flex flex-col sm:flex-row items-center justify-center space-y-0.5 sm:space-y-0 sm:space-x-1 px-1 py-1 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition cursor-pointer ${
-                  activeTab === 'calendar'
-                    ? 'bg-white text-blue-700 shadow-2xs border border-neutral-200/80 font-bold'
-                    : 'text-neutral-600 hover:text-neutral-900 hover:bg-neutral-200/50'
-                }`}
-                title="Widok kalendarza (skrót: k)"
-              >
-                <div className="flex items-center space-x-0.5">
-                  <Calendar className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                  {eventsCount > 0 && (
-                    <span
-                      className={`text-[9px] px-1 py-0.1 rounded-full font-bold ${
-                        activeTab === 'calendar'
-                          ? 'bg-blue-100 text-blue-800'
-                          : 'bg-neutral-200 text-neutral-700'
-                      }`}
-                    >
-                      {eventsCount}
-                    </span>
-                  )}
-                </div>
-                <span className="truncate">Kalendarz</span>
-              </button>
-
-              <button
-                type="button"
-                id="tab-nav-tasks-mobile"
-                onClick={() => onSelectTab('tasks')}
-                className={`flex flex-col sm:flex-row items-center justify-center space-y-0.5 sm:space-y-0 sm:space-x-1 px-1 py-1 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition cursor-pointer ${
-                  activeTab === 'tasks'
-                    ? 'bg-white text-emerald-700 shadow-2xs border border-neutral-200/80 font-bold'
-                    : 'text-neutral-600 hover:text-neutral-900 hover:bg-neutral-200/50'
-                }`}
-                title="Widok zadań (skrót: z)"
-              >
-                <div className="flex items-center space-x-0.5">
-                  <ListTodo className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  {tasksCount !== undefined && tasksCount > 0 && (
-                    <span
-                      className={`text-[9px] px-1 py-0.1 rounded-full font-bold ${
-                        activeTab === 'tasks'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-neutral-200 text-neutral-700'
-                      }`}
-                    >
-                      {tasksCount}
-                    </span>
-                  )}
-                </div>
-                <span className="truncate">Zadania</span>
-              </button>
-
-              <button
-                type="button"
-                id="tab-nav-templates-mobile"
-                onClick={() => onSelectTab('templates')}
-                className={`flex flex-col sm:flex-row items-center justify-center space-y-0.5 sm:space-y-0 sm:space-x-1 px-1 py-1 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition cursor-pointer ${
-                  activeTab === 'templates'
-                    ? 'bg-white text-neutral-900 shadow-2xs border border-neutral-200/80 font-bold'
-                    : 'text-neutral-600 hover:text-neutral-900 hover:bg-neutral-200/50'
-                }`}
-                title="Szablony zadań (skrót: s)"
-              >
-                <Layers className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                <span className="truncate">Szablony</span>
-              </button>
-            </nav>
           </div>
-        )}
+        </div>
       </div>
     </header>
   );

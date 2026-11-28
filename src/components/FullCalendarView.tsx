@@ -3029,10 +3029,10 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
                   {/* 24-Hour Scrollable Grid (default displays 6:00 to 22:00) */}
                   <div
                     ref={dayScrollRef}
-                    className="overflow-y-auto flex-1 min-h-0 relative flex select-none divide-x divide-neutral-200 w-full calendar-scrollbar"
+                    className="overflow-y-auto flex-1 min-h-0 relative flex select-none w-full calendar-scrollbar"
                   >
                     {/* Left Column: 24 Hour Labels (00:00 to 24:00) */}
-                    <div className="w-12 sm:w-16 shrink-0 bg-neutral-50/70 border-r border-neutral-200 text-right pr-1 sm:pr-2">
+                    <div className="w-12 sm:w-16 shrink-0 bg-neutral-50/70 border-r-[1.5px] border-neutral-200 text-right pr-1 sm:pr-2">
                       {HOURS_24.map((hour) => (
                         <div
                           key={hour}
@@ -3217,15 +3217,15 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
         {viewMode === 'tydzien' && (
           <div className="w-full min-w-0 h-full flex-1 flex flex-col bg-white overflow-hidden">
             {/* 1. Header with Week Days: dzień tygodnia, numer dnia i przycisk dodaj w jednej linii */}
-            <div className="flex border-b border-neutral-200 bg-neutral-50/90 sticky top-0 z-30 shrink-0 h-8 sm:h-9">
+            <div className="flex border-b-[1.5px] border-neutral-200 bg-neutral-50/90 sticky top-0 z-30 shrink-0 h-8 sm:h-9">
               {/* Corner Time Column Header */}
-              <div className="w-10 sm:w-16 shrink-0 px-1 py-1 flex items-center justify-center border-r border-neutral-200 text-neutral-400">
+              <div className="w-10 sm:w-16 shrink-0 px-1 py-1 flex items-center justify-center border-r-[1.5px] border-neutral-200 text-neutral-400">
                 <Clock className="w-3 h-3 text-neutral-400 mr-1 hidden sm:inline" />
                 <span className="text-[8px] sm:text-[10px] font-semibold tracking-wider uppercase">Godz.</span>
               </div>
 
               {/* 7 Day Column Headers */}
-              <div className="flex-1 grid grid-cols-7 divide-x divide-neutral-200 min-w-0">
+              <div className="flex-1 grid grid-cols-7 [&>*+*]:border-l-[1.5px] [&>*+*]:border-neutral-200 min-w-0">
                 {weekDays.map(({ date, dateStr, dayIndex }) => {
                   const isToday = dateStr === todayStr;
                   const isCurrentCursor = isSameDay(date, cursorDate);
@@ -3280,12 +3280,12 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
             </div>
 
             {/* 2. All-Day (Cały dzień) Events Row - tasks & events >24h rendered here */}
-            <div className="flex border-b border-neutral-200 bg-neutral-50/40 text-xs shrink-0">
-              <div className="w-10 sm:w-16 shrink-0 p-1 sm:p-2 border-r border-neutral-200 flex items-center justify-end text-[8px] sm:text-[10px] font-semibold text-neutral-500 pr-1 sm:pr-2 leading-tight">
+            <div className="flex border-b-[1.5px] border-neutral-200 bg-neutral-50/40 text-xs shrink-0">
+              <div className="w-10 sm:w-16 shrink-0 p-1 sm:p-2 border-r-[1.5px] border-neutral-200 flex items-center justify-end text-[8px] sm:text-[10px] font-semibold text-neutral-500 pr-1 sm:pr-2 leading-tight">
                 <span className="hidden sm:inline">Cały dzień</span>
                 <span className="sm:hidden">24h+</span>
               </div>
-              <div className="flex-1 grid grid-cols-7 divide-x divide-neutral-200 p-0.5 sm:p-1 min-w-0">
+              <div className="flex-1 grid grid-cols-7 [&>*+*]:border-l-[1.5px] [&>*+*]:border-neutral-200 p-0.5 sm:p-1 min-w-0">
                 {weekDays.map(({ dateStr }) => {
                   const dayEvents = eventsByDate[dateStr] || [];
                   const allDayEvents = dayEvents.filter((ev) => isEventLongerThan24hOrAllDay(ev) || !ev.start?.dateTime);
@@ -3336,10 +3336,10 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
             {/* 3. 24-Hour Scrollable Grid (00:00 to 24:00 - od północy do północy) */}
             <div
               ref={weekScrollRef}
-              className="overflow-y-auto flex-1 min-h-0 relative flex select-none divide-x divide-neutral-200 w-full calendar-scrollbar"
+              className="overflow-y-auto flex-1 min-h-0 relative flex select-none w-full calendar-scrollbar"
             >
               {/* Left Column: 24 Hour Labels (00:00 Północ to 23:00 + 24:00 Północ) */}
-              <div className="w-10 sm:w-16 shrink-0 bg-neutral-50/70 border-r border-neutral-200 text-right pr-1 sm:pr-2">
+              <div className="w-10 sm:w-16 shrink-0 bg-neutral-50/70 border-r-[1.5px] border-neutral-200 text-right pr-1 sm:pr-2">
                 {HOURS_24.map((hour) => (
                   <div
                     key={hour}
@@ -3359,7 +3359,7 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
               </div>
 
               {/* 7 Days Columns with 24 Hourly Slots */}
-              <div className="flex-1 grid grid-cols-7 divide-x divide-neutral-200 min-w-0">
+              <div className="flex-1 grid grid-cols-7 [&>*+*]:border-l-[1.5px] [&>*+*]:border-neutral-200 min-w-0">
                 {weekDays.map(({ dateStr }) => {
                   const isToday = dateStr === todayStr;
                   const dayEvents = eventsByDate[dateStr] || [];
@@ -3489,7 +3489,7 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
             daysToRender: typeof twoWeeksDays,
             scrollRef?: React.RefObject<HTMLDivElement | null>,
             showHourLabels: boolean = true,
-            containerClass: string = "overflow-y-auto flex-1 min-h-0 relative flex select-none divide-x divide-neutral-200 w-full max-w-full calendar-scrollbar"
+            containerClass: string = "overflow-y-auto flex-1 min-h-0 relative flex select-none w-full max-w-full calendar-scrollbar"
           ) => {
             const colsCount = daysToRender.length;
             const gridStyle = { gridTemplateColumns: `repeat(${colsCount}, minmax(0, 1fr))` };
@@ -3497,17 +3497,17 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
             return (
               <div className="w-full min-w-0 max-w-full flex-1 flex flex-col overflow-hidden">
                 {/* 1. Header with Week Days (7 columns fitting screen width) */}
-                <div className="flex border-b border-neutral-200 bg-neutral-50/90 sticky top-0 z-30 shrink-0 h-8 sm:h-9 w-full">
+                <div className="flex border-b-[1.5px] border-neutral-200 bg-neutral-50/90 sticky top-0 z-30 shrink-0 h-8 sm:h-9 w-full">
                   {/* Corner Time Column Header */}
                   {showHourLabels && (
-                    <div className="w-8 sm:w-12 md:w-16 shrink-0 px-0.5 sm:px-1 py-1 flex items-center justify-center border-r border-neutral-200 text-neutral-400">
+                    <div className="w-8 sm:w-12 md:w-16 shrink-0 px-0.5 sm:px-1 py-1 flex items-center justify-center border-r-[1.5px] border-neutral-200 text-neutral-400">
                       <Clock className="w-3 h-3 text-neutral-400 mr-1 hidden sm:inline" />
                       <span className="text-[7px] sm:text-[9px] md:text-[10px] font-semibold tracking-wider uppercase">Godz.</span>
                     </div>
                   )}
 
                   {/* Day Column Headers */}
-                  <div className="flex-1 grid divide-x divide-neutral-200 w-full min-w-0" style={gridStyle}>
+                  <div className="flex-1 grid [&>*+*]:border-l-[1.5px] [&>*+*]:border-neutral-200 w-full min-w-0" style={gridStyle}>
                     {daysToRender.map(({ date, dateStr, dayIndex }) => {
                       const isToday = dateStr === todayStr;
                       const isSelected = selectedMonthDateStr === dateStr || isSameDay(date, cursorDate);
@@ -3572,14 +3572,14 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
                 </div>
 
                 {/* 2. All-Day Events Row */}
-                <div className="flex border-b border-neutral-200 bg-neutral-50/40 text-xs shrink-0 w-full">
+                <div className="flex border-b-[1.5px] border-neutral-200 bg-neutral-50/40 text-xs shrink-0 w-full">
                   {showHourLabels && (
-                    <div className="w-8 sm:w-12 md:w-16 shrink-0 p-0.5 sm:p-1 border-r border-neutral-200 flex items-center justify-end text-[7px] sm:text-[9px] font-semibold text-neutral-500 pr-0.5 sm:pr-1.5 leading-tight">
+                    <div className="w-8 sm:w-12 md:w-16 shrink-0 p-0.5 sm:p-1 border-r-[1.5px] border-neutral-200 flex items-center justify-end text-[7px] sm:text-[9px] font-semibold text-neutral-500 pr-0.5 sm:pr-1.5 leading-tight">
                       <span className="hidden sm:inline">Cały dzień</span>
                       <span className="sm:hidden">24h</span>
                     </div>
                   )}
-                  <div className="flex-1 grid divide-x divide-neutral-200 p-0.5 sm:p-1 w-full min-w-0" style={gridStyle}>
+                  <div className="flex-1 grid [&>*+*]:border-l-[1.5px] [&>*+*]:border-neutral-200 p-0.5 sm:p-1 w-full min-w-0" style={gridStyle}>
                     {daysToRender.map(({ dateStr }) => {
                       const dayEvents = eventsByDate[dateStr] || [];
                       const allDayEvents = dayEvents.filter((ev) => isEventLongerThan24hOrAllDay(ev) || !ev.start?.dateTime);
@@ -3634,7 +3634,7 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
                 >
                   {/* Left Column: 24 Hour Labels (00:00 to 24:00) */}
                   {showHourLabels && (
-                    <div className="w-8 sm:w-12 md:w-16 shrink-0 bg-neutral-50/70 border-r border-neutral-200 text-right pr-0.5 sm:pr-1.5">
+                    <div className="w-8 sm:w-12 md:w-16 shrink-0 bg-neutral-50/70 border-r-[1.5px] border-neutral-200 text-right pr-0.5 sm:pr-1.5">
                       {HOURS_24.map((hour) => (
                         <div
                           key={hour}
@@ -3657,7 +3657,7 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
                   )}
 
                   {/* Day Columns with 24 Hourly Slots */}
-                  <div className="flex-1 grid divide-x divide-neutral-200 w-full min-w-0" style={gridStyle}>
+                  <div className="flex-1 grid [&>*+*]:border-l-[1.5px] [&>*+*]:border-neutral-200 w-full min-w-0" style={gridStyle}>
                     {daysToRender.map(({ dateStr }) => {
                       const isToday = dateStr === todayStr;
                       const dayEvents = eventsByDate[dateStr] || [];
@@ -3803,18 +3803,20 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
         {viewMode === '4tygodnie' && (
           <div className="w-full h-full min-h-0 flex flex-col overflow-hidden">
             {/* Weekday Names Header */}
-            <div className="grid grid-cols-7 gap-0.5 sm:gap-1 text-center font-bold text-[9px] sm:text-xs text-neutral-600 py-1.5 border-b border-neutral-200 w-full shrink-0">
+            <div className="grid grid-cols-7 gap-0 text-center font-bold text-[9px] sm:text-xs text-neutral-600 py-1.5 border-b-[1.5px] border-neutral-200 w-full shrink-0">
               {DAY_NAMES_SHORT_PL.map((name) => (
                 <div key={name} className="truncate">{name}</div>
               ))}
             </div>
 
             {/* 4 Weeks Grid (28 cells) */}
-            <div className="grid grid-cols-7 grid-rows-4 gap-0.5 sm:gap-1 w-full flex-1 min-h-0 h-full p-1 bg-neutral-100/50 overflow-hidden">
-              {fourWeeksDays.map(({ date, dateStr, isCurrentMonth }) => {
+            <div className="grid grid-cols-7 grid-rows-4 gap-0 w-full flex-1 min-h-0 h-full bg-white overflow-hidden">
+              {fourWeeksDays.map(({ date, dateStr, isCurrentMonth }, idx) => {
                 const isToday = dateStr === todayStr;
                 const isSelected = selectedMonthDateStr === dateStr;
                 const dayEvents = eventsByDate[dateStr] || [];
+                const isLastCol = (idx + 1) % 7 === 0;
+                const isLastRow = idx >= fourWeeksDays.length - 7;
 
                 return (
                   <div
@@ -3857,14 +3859,18 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
                       }
                     }}
                     title="Dwukrotne kliknięcie: ustaw ten dzień w pierwszym wyświetlanym tygodniu"
-                    className={`h-full min-h-0 p-1 sm:p-1.5 rounded-lg border flex flex-col justify-start transition cursor-pointer min-w-0 overflow-hidden relative touch-manipulation ${
+                    className={`h-full min-h-0 p-1 sm:p-1.5 flex flex-col justify-start transition cursor-pointer min-w-0 overflow-hidden relative touch-manipulation border-neutral-200 ${
+                      !isLastCol ? 'border-r-[1.5px]' : ''
+                    } ${
+                      !isLastRow ? 'border-b-[1.5px]' : ''
+                    } ${
                       isSelected
-                        ? 'border-blue-600 ring-2 ring-blue-500/80 bg-blue-50/70 shadow-xs z-10'
+                        ? 'ring-2 ring-inset ring-blue-500/80 bg-blue-50/70 z-10'
                         : isToday
-                        ? 'border-blue-400 bg-blue-50/40 ring-1 ring-blue-400/40 hover:border-blue-500'
+                        ? 'bg-blue-50/40 ring-1 ring-inset ring-blue-400/50 hover:bg-blue-50/60'
                         : isCurrentMonth
-                        ? 'border-neutral-200 bg-white hover:border-blue-300'
-                        : 'border-neutral-150 bg-neutral-50/50 opacity-70 hover:border-neutral-300'
+                        ? 'bg-white hover:bg-blue-50/20'
+                        : 'bg-neutral-50/80 hover:bg-neutral-100/70'
                     }`}
                   >
                     <div className="flex items-center justify-between shrink-0 leading-none">
@@ -3952,7 +3958,7 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
         {viewMode === 'miesiac' && (
           <div className="w-full h-full min-h-0 flex flex-col overflow-hidden">
             {/* Weekday Names Header */}
-            <div className="grid grid-cols-7 gap-0.5 sm:gap-1 text-center font-bold text-[9px] sm:text-xs text-neutral-600 py-1.5 border-b border-neutral-200 w-full shrink-0">
+            <div className="grid grid-cols-7 gap-0 text-center font-bold text-[9px] sm:text-xs text-neutral-600 py-1.5 border-b-[1.5px] border-neutral-200 w-full shrink-0">
               {DAY_NAMES_PL.map((name, idx) => (
                 <div key={name} className="truncate">
                   <span className="hidden sm:inline">{name}</span>
@@ -3964,28 +3970,34 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
             {/* Month Grid Cells: Wszystkie tygodnie w danym miesiącu mieszczą się na ekranie bez przewijania całego kalendarza */}
             <div
               ref={monthScrollRef}
-              className="grid grid-cols-7 gap-0.5 sm:gap-1 w-full flex-1 min-h-0 overflow-hidden p-1 bg-neutral-100/50"
+              className="grid grid-cols-7 gap-0 w-full flex-1 min-h-0 overflow-hidden bg-white"
               style={{
                 gridTemplateRows: `repeat(${totalMonthWeeks}, minmax(0, 1fr))`,
               }}
             >
-              {monthGridDays.map(({ date, dateStr, isCurrentMonth }) => {
+              {monthGridDays.map(({ date, dateStr, isCurrentMonth }, idx) => {
                 const isToday = dateStr === todayStr;
                 const isSelected = selectedMonthDateStr === dateStr;
                 const dayEvents = eventsByDate[dateStr] || [];
+                const isLastCol = (idx + 1) % 7 === 0;
+                const isLastRow = idx >= monthGridDays.length - 7;
 
                 return (
                   <div
                     key={dateStr}
                     onClick={() => handleSelectMonthDay(date, dateStr)}
-                    className={`h-full min-h-0 p-1 sm:p-1.5 rounded-lg border flex flex-col justify-start transition cursor-pointer min-w-0 overflow-hidden relative ${
+                    className={`h-full min-h-0 p-1 sm:p-1.5 flex flex-col justify-start transition cursor-pointer min-w-0 overflow-hidden relative border-neutral-200 ${
+                      !isLastCol ? 'border-r-[1.5px]' : ''
+                    } ${
+                      !isLastRow ? 'border-b-[1.5px]' : ''
+                    } ${
                       isSelected
-                        ? 'border-blue-600 ring-2 ring-blue-500/80 bg-blue-50/70 shadow-xs z-10'
+                        ? 'ring-2 ring-inset ring-blue-500/80 bg-blue-50/70 z-10'
                         : isToday
-                        ? 'border-blue-400 bg-blue-50/30 ring-1 ring-blue-400/40 hover:border-blue-500'
+                        ? 'bg-blue-50/35 ring-1 ring-inset ring-blue-400/50 hover:bg-blue-50/55'
                         : isCurrentMonth
-                        ? 'border-neutral-200 bg-white hover:border-blue-300'
-                        : 'border-neutral-150 bg-neutral-50/50 opacity-60 hover:border-neutral-300'
+                        ? 'bg-white hover:bg-blue-50/20'
+                        : 'bg-neutral-50/80 hover:bg-neutral-100/70'
                     }`}
                   >
                     <div className="flex items-center justify-between shrink-0 leading-none">
@@ -4081,52 +4093,6 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
                 );
               })}
             </div>
-
-            {/* Pasek akcji wybranego dnia w widoku miesiąca */}
-            {selectedMonthDateStr && (
-              <div className="shrink-0 mt-1 px-3 py-1.5 bg-white border-t border-neutral-200 rounded-b-xl flex flex-wrap items-center justify-between gap-2 shadow-xs">
-                <div className="flex items-center space-x-2">
-                  <span className="w-2 h-2 rounded-full bg-blue-600 animate-pulse" />
-                  <span className="text-xs font-bold text-neutral-800">
-                    Zaznaczony dzień:
-                  </span>
-                  <span className="text-xs font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200">
-                    {(() => {
-                      const [y, m, d] = selectedMonthDateStr.split('-').map(Number);
-                      const dt = new Date(y, m - 1, d);
-                      const dayName = DAY_NAMES_PL[dt.getDay() === 0 ? 6 : dt.getDay() - 1];
-                      return `${dayName}, ${d} ${MONTH_NAMES_GENITIVE_PL[m - 1]} ${y}`;
-                    })()}
-                  </span>
-                </div>
-
-                <div className="flex items-center space-x-2">
-                  <button
-                    type="button"
-                    id="btn-month-selected-day-create-event"
-                    onClick={() => handleOpenAddEvent(selectedMonthDateStr)}
-                    className="inline-flex items-center space-x-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
-                    title={`Utwórz wydarzenie na zaznaczony dzień (${selectedMonthDateStr})`}
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Utwórz wydarzenie</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const [y, m, d] = selectedMonthDateStr.split('-').map(Number);
-                      setCursorDate(new Date(y, m - 1, d));
-                      handleSelectViewMode('dzien');
-                    }}
-                    className="inline-flex items-center space-x-1 px-2.5 py-1.5 bg-neutral-100 hover:bg-neutral-200 text-neutral-700 rounded-lg text-xs font-medium transition cursor-pointer"
-                    title="Przejdź do widoku dnia"
-                  >
-                    <span>Widok dnia</span>
-                  </button>
-                </div>
-              </div>
-            )}
           </div>
         )}
           </div>
