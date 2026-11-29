@@ -186,6 +186,118 @@ const getStartOfWeek = (d: Date): Date => {
   return res;
 };
 
+// ISO-8601 week number (Monday = start of week, matching Google Calendar PL)
+const getISOWeekNumber = (date: Date): number => {
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  return Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+};
+
+interface WeekTrackItem {
+  event: CalendarEventItem;
+  startCol: number;
+  endCol: number;
+  spanCols: number;
+  continuesFromPrevWeek: boolean;
+  continuesToNextWeek: boolean;
+  isMultiDay: boolean;
+  isAllDay: boolean;
+}
+
+// Pack events into non-overlapping horizontal lanes across a 7-day week row so multi-day events render as a single continuous bar
+const computeWeekEventTracks = (
+  weekDays: Array<{ dateStr: string }>,
+  eventsPool: CalendarEventItem[]
+): WeekTrackItem[][] => {
+  if (weekDays.length === 0 || eventsPool.length === 0) return [];
+  const weekStartStr = weekDays[0].dateStr;
+  const weekEndStr = weekDays[weekDays.length - 1].dateStr;
+  const maxCol = weekDays.length - 1;
+
+  const items: WeekTrackItem[] = [];
+
+  for (const ev of eventsPool) {
+    const span = getEventDateSpan(ev);
+    if (span.length === 0) continue;
+    const evFirst = span[0];
+    const evLast = span[span.length - 1];
+    if (evLast < weekStartStr || evFirst > weekEndStr) continue;
+
+    let startCol = weekDays.findIndex((d) => d.dateStr >= evFirst);
+    if (startCol === -1) continue;
+
+    let endCol = -1;
+    for (let i = maxCol; i >= 0; i--) {
+      if (weekDays[i].dateStr <= evLast) {
+        endCol = i;
+        break;
+      }
+    }
+    if (endCol === -1 || startCol > endCol) continue;
+
+    const isMultiDay = span.length > 1;
+    const isAllDay = isMultiDay || isEventLongerThan24hOrAllDay(ev) || !ev.start?.dateTime;
+
+    items.push({
+      event: ev,
+      startCol,
+      endCol,
+      spanCols: endCol - startCol + 1,
+      continuesFromPrevWeek: evFirst < weekStartStr,
+      continuesToNextWeek: evLast > weekEndStr,
+      isMultiDay,
+      isAllDay,
+    });
+  }
+
+  // Sort: multi-day first, then all-day, then earlier startCol, longer span first, earlier start time
+  items.sort((a, b) => {
+    if (a.isMultiDay !== b.isMultiDay) return a.isMultiDay ? -1 : 1;
+    if (a.isAllDay !== b.isAllDay) return a.isAllDay ? -1 : 1;
+    if (a.startCol !== b.startCol) return a.startCol - b.startCol;
+    if (a.spanCols !== b.spanCols) return b.spanCols - a.spanCols;
+    const timeA = a.event.start.dateTime ? a.event.start.dateTime.substring(11) : '00:00';
+    const timeB = b.event.start.dateTime ? b.event.start.dateTime.substring(11) : '00:00';
+    return timeA.localeCompare(timeB);
+  });
+
+  const lanes: WeekTrackItem[][] = [];
+  const laneOccupancy: boolean[][] = [];
+
+  for (const item of items) {
+    let placed = false;
+    for (let l = 0; l < lanes.length; l++) {
+      let free = true;
+      for (let c = item.startCol; c <= item.endCol; c++) {
+        if (laneOccupancy[l][c]) {
+          free = false;
+          break;
+        }
+      }
+      if (free) {
+        for (let c = item.startCol; c <= item.endCol; c++) {
+          laneOccupancy[l][c] = true;
+        }
+        lanes[l].push(item);
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) {
+      const occ = new Array(weekDays.length).fill(false);
+      for (let c = item.startCol; c <= item.endCol; c++) {
+        occ[c] = true;
+      }
+      laneOccupancy.push(occ);
+      lanes.push([item]);
+    }
+  }
+
+  return lanes;
+};
+
 export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
   initialViewMode,
   calendars,
@@ -602,18 +714,12 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
       const currentMode = viewModeRef.current;
       if (currentMode !== 'miesiac' && currentMode !== '4tygodnie') return;
 
-      // Allow natural scrolling inside day cells if they contain an overflowing event list
+      // Block calendar page switching whenever cursor is over a scrollable day area (excluding day header/number)
       const target = e.target as HTMLElement | null;
       const scrollableList = target?.closest('.day-cell-scrollbar') as HTMLElement | null;
-      if (scrollableList && scrollableList.scrollHeight > scrollableList.clientHeight) {
-        const isScrollingDown = e.deltaY > 0;
-        const isScrollingUp = e.deltaY < 0;
-        const canScrollDown = Math.ceil(scrollableList.scrollTop + scrollableList.clientHeight) < scrollableList.scrollHeight - 2;
-        const canScrollUp = scrollableList.scrollTop > 2;
-
-        if ((isScrollingDown && canScrollDown) || (isScrollingUp && canScrollUp)) {
-          return;
-        }
+      if (scrollableList && scrollableList.scrollHeight > scrollableList.clientHeight + 1) {
+        wheelAccumulatorRef.current = 0;
+        return;
       }
 
       // Prevent window/page outer scrolling while navigating calendar periods
@@ -1556,6 +1662,71 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
     return days;
   }, [twoWeeksStartDate]);
 
+  // Group Month View and 4-Weeks View into week rows with ISO week numbers
+  const monthWeeks = useMemo(() => {
+    const weeks: Array<{ weekNumber: number; days: typeof monthGridDays }> = [];
+    for (let i = 0; i < monthGridDays.length; i += 7) {
+      const slice = monthGridDays.slice(i, i + 7);
+      if (slice.length > 0) {
+        weeks.push({
+          weekNumber: getISOWeekNumber(slice[0].date),
+          days: slice,
+        });
+      }
+    }
+    return weeks;
+  }, [monthGridDays]);
+
+  const fourWeeksRows = useMemo(() => {
+    const weeks: Array<{ weekNumber: number; days: typeof fourWeeksDays }> = [];
+    for (let i = 0; i < fourWeeksDays.length; i += 7) {
+      const slice = fourWeeksDays.slice(i, i + 7);
+      if (slice.length > 0) {
+        weeks.push({
+          weekNumber: getISOWeekNumber(slice[0].date),
+          days: slice,
+        });
+      }
+    }
+    return weeks;
+  }, [fourWeeksDays]);
+
+  // Render circled week number badge(s) next to date range in Week & 2-Weeks views
+  const renderPeriodWeekBadges = () => {
+    if (viewMode === 'tydzien') {
+      const w = getISOWeekNumber(getStartOfWeek(cursorDate));
+      return (
+        <span
+          className="inline-flex items-center justify-center w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[10px] sm:text-xs font-bold shrink-0 select-none"
+          title={`Tydzień ${w}`}
+        >
+          {w}
+        </span>
+      );
+    }
+    if (viewMode === '2tygodnie') {
+      const w1 = getISOWeekNumber(twoWeeksStartDate);
+      const w2Date = new Date(twoWeeksStartDate);
+      w2Date.setDate(w2Date.getDate() + 7);
+      const w2 = getISOWeekNumber(w2Date);
+      return (
+        <span
+          className="inline-flex items-center gap-0.5 sm:gap-1 shrink-0 select-none"
+          title={`Tygodnie ${w1} – ${w2}`}
+        >
+          <span className="inline-flex items-center justify-center w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[10px] sm:text-xs font-bold">
+            {w1}
+          </span>
+          <span className="text-neutral-400 font-bold text-[10px] sm:text-xs">-</span>
+          <span className="inline-flex items-center justify-center w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[10px] sm:text-xs font-bold">
+            {w2}
+          </span>
+        </span>
+      );
+    }
+    return null;
+  };
+
 
   // Map events to date string for fast lookup spanning multiple days if needed
   const eventsByDate = useMemo(() => {
@@ -1582,6 +1753,18 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
       });
     });
     return map;
+  }, [filteredEvents]);
+
+  const { multiDayFilteredEvents, multiDayEventIds } = useMemo(() => {
+    const multi: CalendarEventItem[] = [];
+    const ids = new Set<string>();
+    filteredEvents.forEach((ev) => {
+      if (getEventDateSpan(ev).length > 1) {
+        multi.push(ev);
+        ids.add(ev.id);
+      }
+    });
+    return { multiDayFilteredEvents: multi, multiDayEventIds: ids };
   }, [filteredEvents]);
 
   const todayStr = toDateString(new Date());
@@ -2396,7 +2579,7 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
       <div className="flex-1 w-full min-w-0 h-full flex flex-col bg-white overflow-hidden">
 
         {/* Mobile Date Header Bar */}
-        <div className="sm:hidden px-2.5 py-1.5 border-b border-neutral-200 bg-white flex items-center justify-between gap-2 shrink-0">
+        <div className="sm:hidden px-2.5 py-1.5 border-b border-neutral-200 bg-white flex flex-wrap items-center justify-between gap-x-2 gap-y-1 shrink-0">
           <div className="flex items-center gap-1.5 shrink-0">
             {/* Przycisk '...' z rozwijaną listą opcji sterowania kalendarzem po lewej stronie od Dzisiaj (kółko z '...' wewnątrz) */}
             <div className="relative shrink-0 flex items-center" ref={mobileCalendarControlsDropdownRef}>
@@ -2516,13 +2699,14 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
               )}
             </div>
           </div>
-          <div className="flex items-center shrink-0 ml-auto min-w-0 pl-1">
+          <div className="flex items-center gap-1.5 shrink-0 ml-auto min-w-0 pl-1">
             <h2
               className="text-[10px] xs:text-[11px] font-bold text-neutral-900 tracking-tight whitespace-nowrap overflow-hidden text-ellipsis text-right"
               title={headerTitle}
             >
               {mobileHeaderTitle}
             </h2>
+            {renderPeriodWeekBadges()}
           </div>
         </div>
 
@@ -2657,11 +2841,12 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
               )}
             </div>
 
-            {/* Wyświetlany zakres dat */}
+            {/* Wyświetlany zakres dat + numer tygodnia w kółku dla widoku tydzień / 2 tygodnie */}
             <div className="flex items-center space-x-2">
               <h2 className="text-sm sm:text-base font-bold text-neutral-900 tracking-tight whitespace-nowrap">
                 {headerTitle}
               </h2>
+              {renderPeriodWeekBadges()}
             </div>
 
           </div>
@@ -3279,59 +3464,89 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
               </div>
             </div>
 
-            {/* 2. All-Day (Cały dzień) Events Row - tasks & events >24h rendered here */}
-            <div className="flex border-b-[1.5px] border-neutral-200 bg-neutral-50/40 text-xs shrink-0">
-              <div className="w-10 sm:w-16 shrink-0 p-1 sm:p-2 border-r-[1.5px] border-neutral-200 flex items-center justify-end text-[8px] sm:text-[10px] font-semibold text-neutral-500 pr-1 sm:pr-2 leading-tight">
-                <span className="hidden sm:inline">Cały dzień</span>
-                <span className="sm:hidden">24h+</span>
-              </div>
-              <div className="flex-1 grid grid-cols-7 [&>*+*]:border-l-[1.5px] [&>*+*]:border-neutral-200 p-0.5 sm:p-1 min-w-0">
-                {weekDays.map(({ dateStr }) => {
-                  const dayEvents = eventsByDate[dateStr] || [];
-                  const allDayEvents = dayEvents.filter((ev) => isEventLongerThan24hOrAllDay(ev) || !ev.start?.dateTime);
+            {/* 2. All-Day (Cały dzień) Events Row - continuous bars for multi-day events */}
+            {(() => {
+              const allDayPool = filteredEvents.filter((ev) => isEventLongerThan24hOrAllDay(ev) || !ev.start?.dateTime);
+              const allDayLanes = computeWeekEventTracks(weekDays, allDayPool);
 
-                  return (
-                    <div
-                      key={`allday-${dateStr}`}
-                      onDoubleClick={() => handleOpenAddEvent(dateStr)}
-                      className="px-0.5 sm:px-1 py-0.5 min-h-[28px] sm:min-h-[32px] space-y-1 min-w-0 max-h-20 overflow-y-auto day-cell-scrollbar"
-                      title="Podwójne kliknięcie: utwórz wydarzenie całodniowe"
-                    >
-                      {allDayEvents.map((ev) => {
-                        const isTask = isCalendarTaskEvent(ev);
-                        const isCompleted = isTask && isTaskCompleted(ev);
-                        const isPast = isPastEvent(ev);
-                        const fallbackColor = templateColorMap.get(cleanTaskTitle(ev.summary).toLowerCase());
-                        const colorDef = getGoogleEventColor(ev, isTask, fallbackColor, calendars);
-                        const startStr = formatEventStartTime(ev);
-
-                        return (
-                          <div
-                            key={ev.id}
-                            onClick={() => setPreviewEvent(ev)}
-                            style={{
-                              backgroundColor: isCompleted ? '#f3f4f6' : colorDef.hex,
-                              color: isCompleted ? '#6b7280' : colorDef.contrastText,
-                              borderColor: isCompleted ? '#d1d5db' : 'rgba(0,0,0,0.1)',
-                              opacity: isCompleted ? 0.55 : (isPast ? 0.60 : 1),
-                              filter: isPast ? 'brightness(0.82) saturate(0.85)' : undefined,
-                            }}
-                            className={`text-[9px] sm:text-[11px] px-1 sm:px-2 py-0.5 rounded-md font-medium truncate cursor-pointer transition shadow-2xs select-none border ${
-                              isCompleted ? 'hover:opacity-85 line-through' : 'hover:brightness-95'
-                            }`}
-                            title={`${startStr ? `${startStr} ` : ''}${ev.summary} (Cały dzień / >24h)`}
-                          >
-                            <span className="mr-0.5 sm:mr-1">{isTask ? (isCompleted ? '✓' : '○') : '●'}</span>
-                            <span className="hidden sm:inline">{startStr ? `${startStr} ` : ''}</span>
-                            {cleanTaskTitle(ev.summary)}
-                          </div>
-                        );
-                      })}
+              return (
+                <div className="flex border-b-[1.5px] border-neutral-200 bg-neutral-50/40 text-xs shrink-0">
+                  <div className="w-10 sm:w-16 shrink-0 p-1 sm:p-2 border-r-[1.5px] border-neutral-200 flex items-center justify-end text-[8px] sm:text-[10px] font-semibold text-neutral-500 pr-1 sm:pr-2 leading-tight">
+                    <span className="hidden sm:inline">Cały dzień</span>
+                    <span className="sm:hidden">24h+</span>
+                  </div>
+                  <div className="flex-1 relative min-w-0 min-h-[28px] sm:min-h-[32px] max-h-24 overflow-y-auto day-cell-scrollbar">
+                    {/* Background 7 columns for 1.5px vertical lines and double-click to add */}
+                    <div className="absolute inset-0 grid grid-cols-7 [&>*+*]:border-l-[1.5px] [&>*+*]:border-neutral-200">
+                      {weekDays.map(({ dateStr }) => (
+                        <div
+                          key={`allday-bg-${dateStr}`}
+                          onDoubleClick={() => handleOpenAddEvent(dateStr)}
+                          className="h-full min-w-0"
+                          title="Podwójne kliknięcie: utwórz wydarzenie całodniowe"
+                        />
+                      ))}
                     </div>
-                  );
-                })}
-              </div>
-            </div>
+
+                    {/* Foreground lanes with spanning bars */}
+                    <div className="relative z-10 py-0.5 space-y-0.5 pointer-events-none">
+                      {allDayLanes.map((lane, laneIdx) => (
+                        <div key={`week-allday-lane-${laneIdx}`} className="grid grid-cols-7 items-center">
+                          {lane.map((item) => {
+                            const ev = item.event;
+                            const isTask = isCalendarTaskEvent(ev);
+                            const isCompleted = isTask && isTaskCompleted(ev);
+                            const isPast = isPastEvent(ev);
+                            const fallbackColor = templateColorMap.get(cleanTaskTitle(ev.summary).toLowerCase());
+                            const colorDef = getGoogleEventColor(ev, isTask, fallbackColor, calendars);
+                            const startStr = formatEventStartTime(ev);
+                            const roundCls =
+                              item.continuesFromPrevWeek && item.continuesToNextWeek
+                                ? 'rounded-none'
+                                : item.continuesFromPrevWeek
+                                ? 'rounded-r-md rounded-l-none'
+                                : item.continuesToNextWeek
+                                ? 'rounded-l-md rounded-r-none'
+                                : 'rounded-md';
+
+                            return (
+                              <div
+                                key={`${ev.id}-week-allday`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setPreviewEvent(ev);
+                                }}
+                                style={{
+                                  gridColumn: `${item.startCol + 1} / span ${item.spanCols}`,
+                                  gridRow: 1,
+                                  backgroundColor: isCompleted ? '#f3f4f6' : colorDef.hex,
+                                  color: isCompleted ? '#6b7280' : colorDef.contrastText,
+                                  borderColor: isCompleted ? '#d1d5db' : 'rgba(0,0,0,0.1)',
+                                  opacity: isCompleted ? 0.55 : (isPast ? 0.60 : 1),
+                                  filter: isPast ? 'brightness(0.82) saturate(0.85)' : undefined,
+                                }}
+                                className={`pointer-events-auto text-[9px] sm:text-[11px] px-1 sm:px-2 py-0.5 font-medium truncate cursor-pointer transition shadow-2xs select-none border ${roundCls} ${
+                                  item.continuesFromPrevWeek ? 'ml-0 border-l-0' : 'ml-0.5'
+                                } ${
+                                  item.continuesToNextWeek ? 'mr-0 border-r-0' : 'mr-0.5'
+                                } ${
+                                  isCompleted ? 'hover:opacity-85 line-through' : 'hover:brightness-95'
+                                }`}
+                                title={`${startStr ? `${startStr} ` : ''}${ev.summary} (Cały dzień / >24h)`}
+                              >
+                                <span className="mr-0.5 sm:mr-1">{isTask ? (isCompleted ? '✓' : '○') : '●'}</span>
+                                <span className="hidden sm:inline">{startStr ? `${startStr} ` : ''}</span>
+                                {cleanTaskTitle(ev.summary)}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* 3. 24-Hour Scrollable Grid (00:00 to 24:00 - od północy do północy) */}
             <div
@@ -3571,61 +3786,95 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
                   </div>
                 </div>
 
-                {/* 2. All-Day Events Row */}
-                <div className="flex border-b-[1.5px] border-neutral-200 bg-neutral-50/40 text-xs shrink-0 w-full">
-                  {showHourLabels && (
-                    <div className="w-8 sm:w-12 md:w-16 shrink-0 p-0.5 sm:p-1 border-r-[1.5px] border-neutral-200 flex items-center justify-end text-[7px] sm:text-[9px] font-semibold text-neutral-500 pr-0.5 sm:pr-1.5 leading-tight">
-                      <span className="hidden sm:inline">Cały dzień</span>
-                      <span className="sm:hidden">24h</span>
-                    </div>
-                  )}
-                  <div className="flex-1 grid [&>*+*]:border-l-[1.5px] [&>*+*]:border-neutral-200 p-0.5 sm:p-1 w-full min-w-0" style={gridStyle}>
-                    {daysToRender.map(({ dateStr }) => {
-                      const dayEvents = eventsByDate[dateStr] || [];
-                      const allDayEvents = dayEvents.filter((ev) => isEventLongerThan24hOrAllDay(ev) || !ev.start?.dateTime);
+                {/* 2. All-Day Events Row - continuous bars for multi-day events */}
+                {(() => {
+                  const allDayPool = filteredEvents.filter((ev) => isEventLongerThan24hOrAllDay(ev) || !ev.start?.dateTime);
+                  const allDayLanes = computeWeekEventTracks(daysToRender, allDayPool);
 
-                      return (
-                        <div
-                          key={`allday-${dateStr}`}
-                          onDoubleClick={() => handleOpenAddEvent(dateStr)}
-                          className="px-0.5 sm:px-1 py-0.5 min-h-[22px] sm:min-h-[28px] space-y-0.5 min-w-0 max-h-14 overflow-y-auto day-cell-scrollbar"
-                          title="Podwójne kliknięcie: dodaj wydarzenie całodniowe"
-                        >
-                          {allDayEvents.map((ev) => {
-                            const isTask = isCalendarTaskEvent(ev);
-                            const isCompleted = isTask && isTaskCompleted(ev);
-                            const isPast = isPastEvent(ev);
-                            const fallbackColor = templateColorMap.get(cleanTaskTitle(ev.summary).toLowerCase());
-                            const colorDef = getGoogleEventColor(ev, isTask, fallbackColor, calendars);
-                            const startStr = formatEventStartTime(ev);
-
-                            return (
-                              <div
-                                key={ev.id}
-                                onClick={() => setPreviewEvent(ev)}
-                                style={{
-                                  backgroundColor: isCompleted ? '#f3f4f6' : colorDef.hex,
-                                  color: isCompleted ? '#6b7280' : colorDef.contrastText,
-                                  borderColor: isCompleted ? '#d1d5db' : 'rgba(0,0,0,0.1)',
-                                  opacity: isCompleted ? 0.55 : (isPast ? 0.60 : 1),
-                                  filter: isPast ? 'brightness(0.82) saturate(0.85)' : undefined,
-                                }}
-                                className={`text-[7px] sm:text-[9px] px-0.5 sm:px-1 py-0.5 rounded font-medium truncate cursor-pointer transition shadow-2xs select-none border ${
-                                  isCompleted ? 'hover:opacity-85 line-through' : 'hover:brightness-95'
-                                }`}
-                                title={`${startStr ? `${startStr} ` : ''}${ev.summary} (Cały dzień)`}
-                              >
-                                <span className="mr-0.5">{isTask ? (isCompleted ? '✓' : '○') : '●'}</span>
-                                <span className="hidden sm:inline">{startStr ? `${startStr} ` : ''}</span>
-                                {cleanTaskTitle(ev.summary)}
-                              </div>
-                            );
-                          })}
+                  return (
+                    <div className="flex border-b-[1.5px] border-neutral-200 bg-neutral-50/40 text-xs shrink-0 w-full">
+                      {showHourLabels && (
+                        <div className="w-8 sm:w-12 md:w-16 shrink-0 p-0.5 sm:p-1 border-r-[1.5px] border-neutral-200 flex items-center justify-end text-[7px] sm:text-[9px] font-semibold text-neutral-500 pr-0.5 sm:pr-1.5 leading-tight">
+                          <span className="hidden sm:inline">Cały dzień</span>
+                          <span className="sm:hidden">24h</span>
                         </div>
-                      );
-                    })}
-                  </div>
-                </div>
+                      )}
+                      <div className="flex-1 relative w-full min-w-0 min-h-[22px] sm:min-h-[28px] max-h-16 overflow-y-auto day-cell-scrollbar">
+                        {/* Background day columns for 1.5px dividers & double-click */}
+                        <div className="absolute inset-0 grid [&>*+*]:border-l-[1.5px] [&>*+*]:border-neutral-200 w-full min-w-0" style={gridStyle}>
+                          {daysToRender.map(({ dateStr }) => (
+                            <div
+                              key={`2w-allday-bg-${dateStr}`}
+                              onDoubleClick={() => handleOpenAddEvent(dateStr)}
+                              className="h-full min-w-0"
+                              title="Podwójne kliknięcie: dodaj wydarzenie całodniowe"
+                            />
+                          ))}
+                        </div>
+
+                        {/* Foreground spanning bars */}
+                        <div className="relative z-10 py-0.5 space-y-0.5 pointer-events-none">
+                          {allDayLanes.map((lane, laneIdx) => (
+                            <div
+                              key={`2w-allday-lane-${laneIdx}`}
+                              className="grid items-center w-full min-w-0"
+                              style={gridStyle}
+                            >
+                              {lane.map((item) => {
+                                const ev = item.event;
+                                const isTask = isCalendarTaskEvent(ev);
+                                const isCompleted = isTask && isTaskCompleted(ev);
+                                const isPast = isPastEvent(ev);
+                                const fallbackColor = templateColorMap.get(cleanTaskTitle(ev.summary).toLowerCase());
+                                const colorDef = getGoogleEventColor(ev, isTask, fallbackColor, calendars);
+                                const startStr = formatEventStartTime(ev);
+                                const roundCls =
+                                  item.continuesFromPrevWeek && item.continuesToNextWeek
+                                    ? 'rounded-none'
+                                    : item.continuesFromPrevWeek
+                                    ? 'rounded-r rounded-l-none'
+                                    : item.continuesToNextWeek
+                                    ? 'rounded-l rounded-r-none'
+                                    : 'rounded';
+
+                                return (
+                                  <div
+                                    key={`${ev.id}-2w-allday`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setPreviewEvent(ev);
+                                    }}
+                                    style={{
+                                      gridColumn: `${item.startCol + 1} / span ${item.spanCols}`,
+                                      gridRow: 1,
+                                      backgroundColor: isCompleted ? '#f3f4f6' : colorDef.hex,
+                                      color: isCompleted ? '#6b7280' : colorDef.contrastText,
+                                      borderColor: isCompleted ? '#d1d5db' : 'rgba(0,0,0,0.1)',
+                                      opacity: isCompleted ? 0.55 : (isPast ? 0.60 : 1),
+                                      filter: isPast ? 'brightness(0.82) saturate(0.85)' : undefined,
+                                    }}
+                                    className={`pointer-events-auto text-[7px] sm:text-[9px] px-0.5 sm:px-1 py-0.5 font-medium truncate cursor-pointer transition shadow-2xs select-none border ${roundCls} ${
+                                      item.continuesFromPrevWeek ? 'ml-0 border-l-0' : 'ml-0.5'
+                                    } ${
+                                      item.continuesToNextWeek ? 'mr-0 border-r-0' : 'mr-0.5'
+                                    } ${
+                                      isCompleted ? 'hover:opacity-85 line-through' : 'hover:brightness-95'
+                                    }`}
+                                    title={`${startStr ? `${startStr} ` : ''}${ev.summary} (Cały dzień)`}
+                                  >
+                                    <span className="mr-0.5">{isTask ? (isCompleted ? '✓' : '○') : '●'}</span>
+                                    <span className="hidden sm:inline">{startStr ? `${startStr} ` : ''}</span>
+                                    {cleanTaskTitle(ev.summary)}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* 3. 24-Hour Scrollable Grid (default displays 6:00 to 20:00, scrollable to other hours) */}
                 <div
@@ -3799,153 +4048,306 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
           );
         })()}
 
-        {/* VIEW 4: 4 Tygodnie (4 Weeks view) */}
+        {/* VIEW 4: 4 Tygodnie (4 Weeks view with left week numbers strip & continuous multi-day bars) */}
         {viewMode === '4tygodnie' && (
           <div className="w-full h-full min-h-0 flex flex-col overflow-hidden">
-            {/* Weekday Names Header */}
-            <div className="grid grid-cols-7 gap-0 text-center font-bold text-[9px] sm:text-xs text-neutral-600 py-1.5 border-b-[1.5px] border-neutral-200 w-full shrink-0">
-              {DAY_NAMES_SHORT_PL.map((name) => (
-                <div key={name} className="truncate">{name}</div>
-              ))}
+            {/* Weekday Names Header with Left Week Number Strip Header */}
+            <div className="flex w-full shrink-0 border-b-[1.5px] border-neutral-200 bg-neutral-50/60">
+              <div
+                className="w-5 sm:w-7 shrink-0 border-r-[1.5px] border-neutral-200 flex items-center justify-center text-[8px] sm:text-[10px] font-semibold text-neutral-400 select-none"
+                title="Numer tygodnia"
+              >
+                <span className="sm:hidden">T</span>
+                <span className="hidden sm:inline">Tydz</span>
+              </div>
+              <div className="flex-1 grid grid-cols-7 gap-0 text-center font-bold text-[9px] sm:text-xs text-neutral-600 py-1.5 min-w-0">
+                {DAY_NAMES_SHORT_PL.map((name) => (
+                  <div key={name} className="truncate">{name}</div>
+                ))}
+              </div>
             </div>
 
-            {/* 4 Weeks Grid (28 cells) */}
-            <div className="grid grid-cols-7 grid-rows-4 gap-0 w-full flex-1 min-h-0 h-full bg-white overflow-hidden">
-              {fourWeeksDays.map(({ date, dateStr, isCurrentMonth }, idx) => {
-                const isToday = dateStr === todayStr;
-                const isSelected = selectedMonthDateStr === dateStr;
-                const dayEvents = eventsByDate[dateStr] || [];
-                const isLastCol = (idx + 1) % 7 === 0;
-                const isLastRow = idx >= fourWeeksDays.length - 7;
+            {/* 4 Weeks Rows */}
+            <div className="flex-1 min-h-0 flex flex-col w-full bg-white overflow-hidden">
+              {fourWeeksRows.map((week, weekIdx) => {
+                const isLastWeekRow = weekIdx === fourWeeksRows.length - 1;
+                const multiDayLanes = computeWeekEventTracks(week.days, multiDayFilteredEvents);
+
+                const handleDayClick = (_date: Date, dateStr: string) => {
+                  const now = Date.now();
+                  if (now - lastDoubleActionTimeRef.current < 700) return;
+                  setSelectedMonthDateStr(dateStr);
+                };
+
+                const handleDayDoubleClick = (e: React.MouseEvent, date: Date, dateStr: string) => {
+                  e.preventDefault();
+                  const now = Date.now();
+                  if (now - lastDoubleActionTimeRef.current < 700) return;
+                  lastDoubleActionTimeRef.current = now;
+                  lastTapRef.current = { dateStr: '', time: 0 };
+                  setCursorDate(date);
+                  setSelectedMonthDateStr(dateStr);
+                };
+
+                const handleDayTouchEnd = (e: React.TouchEvent, date: Date, dateStr: string) => {
+                  if (didDragRef.current || isSwiping) return;
+                  const now = Date.now();
+                  const prevTap = lastTapRef.current;
+                  if (
+                    prevTap.dateStr === dateStr &&
+                    now - prevTap.time < 450 &&
+                    now - prevTap.time > 40
+                  ) {
+                    if (e.cancelable) e.preventDefault();
+                    lastDoubleActionTimeRef.current = now;
+                    lastTapRef.current = { dateStr: '', time: 0 };
+                    setCursorDate(date);
+                    setSelectedMonthDateStr(dateStr);
+                  } else {
+                    lastTapRef.current = { dateStr, time: now };
+                  }
+                };
 
                 return (
                   <div
-                    key={dateStr}
-                    onClick={() => {
-                      const now = Date.now();
-                      if (now - lastDoubleActionTimeRef.current < 700) {
-                        return;
-                      }
-                      setSelectedMonthDateStr(dateStr);
-                    }}
-                    onDoubleClick={(e) => {
-                      e.preventDefault();
-                      const now = Date.now();
-                      if (now - lastDoubleActionTimeRef.current < 700) {
-                        return;
-                      }
-                      lastDoubleActionTimeRef.current = now;
-                      lastTapRef.current = { dateStr: '', time: 0 };
-                      setCursorDate(date);
-                      setSelectedMonthDateStr(dateStr);
-                    }}
-                    onTouchEnd={(e) => {
-                      const now = Date.now();
-                      const prevTap = lastTapRef.current;
-                      if (
-                        prevTap.dateStr === dateStr &&
-                        now - prevTap.time < 450 &&
-                        now - prevTap.time > 40
-                      ) {
-                        if (e.cancelable) {
-                          e.preventDefault();
-                        }
-                        lastDoubleActionTimeRef.current = now;
-                        lastTapRef.current = { dateStr: '', time: 0 };
-                        setCursorDate(date);
-                        setSelectedMonthDateStr(dateStr);
-                      } else {
-                        lastTapRef.current = { dateStr, time: now };
-                      }
-                    }}
-                    title="Dwukrotne kliknięcie: ustaw ten dzień w pierwszym wyświetlanym tygodniu"
-                    className={`h-full min-h-0 p-1 sm:p-1.5 flex flex-col justify-start transition cursor-pointer min-w-0 overflow-hidden relative touch-manipulation border-neutral-200 ${
-                      !isLastCol ? 'border-r-[1.5px]' : ''
-                    } ${
-                      !isLastRow ? 'border-b-[1.5px]' : ''
-                    } ${
-                      isSelected
-                        ? 'ring-2 ring-inset ring-blue-500/80 bg-blue-50/70 z-10'
-                        : isToday
-                        ? 'bg-blue-50/40 ring-1 ring-inset ring-blue-400/50 hover:bg-blue-50/60'
-                        : isCurrentMonth
-                        ? 'bg-white hover:bg-blue-50/20'
-                        : 'bg-neutral-50/80 hover:bg-neutral-100/70'
+                    key={`4w-row-${weekIdx}`}
+                    className={`flex-1 min-h-0 flex w-full overflow-hidden border-neutral-200 ${
+                      !isLastWeekRow ? 'border-b-[1.5px]' : ''
                     }`}
                   >
-                    <div className="flex items-center justify-between shrink-0 leading-none">
-                      <span
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setCursorDate(date);
-                          handleSelectViewMode('dzien');
-                        }}
-                        className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] sm:text-xs font-bold cursor-pointer transition hover:scale-110 hover:ring-2 hover:ring-blue-400 ${
-                          isToday
-                            ? 'bg-blue-600 text-white'
-                            : isCurrentMonth
-                            ? 'text-neutral-800 hover:bg-neutral-200'
-                            : 'text-neutral-400 hover:bg-neutral-200'
-                        }`}
-                        title="Kliknij, aby przejść do widoku dnia"
-                      >
-                        {date.getDate()}
+                    {/* Left Narrow Week Number Cell */}
+                    <div
+                      onClick={() => {
+                        setCursorDate(week.days[0].date);
+                        handleSelectViewMode('tydzien');
+                      }}
+                      title={`Tydzień ${week.weekNumber} — kliknij, aby otworzyć widok tygodnia`}
+                      className="w-5 sm:w-7 shrink-0 border-r-[1.5px] border-neutral-200 bg-neutral-50/70 hover:bg-blue-50/60 flex items-start justify-center pt-1.5 sm:pt-2 cursor-pointer transition-colors select-none"
+                    >
+                      <span className="text-[9px] sm:text-[11px] font-bold text-neutral-500 hover:text-blue-600 leading-none">
+                        {week.weekNumber}
                       </span>
-
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleOpenAddEvent(dateStr);
-                        }}
-                        className="text-[9px] sm:text-[10px] text-neutral-400 hover:text-blue-600 p-0.5 rounded cursor-pointer leading-none"
-                        title="Dodaj wydarzenie"
-                      >
-                        +
-                      </button>
                     </div>
 
-                    {/* Events chips */}
-                    <div className="space-y-0.5 mt-0.5 flex-1 min-h-0 overflow-y-auto pr-0.5 day-cell-scrollbar">
-                      {dayEvents.map((event) => {
-                        const isTask = isCalendarTaskEvent(event);
-                        const isCompleted = isTask && isTaskCompleted(event);
-                        const isPast = isPastEvent(event);
-                        const fallbackColor = templateColorMap.get(cleanTaskTitle(event.summary).toLowerCase());
-                        const colorDef = getGoogleEventColor(event, isTask, fallbackColor, calendars);
-                        const startStr = formatEventStartTime(event);
+                    {/* 7-Day Row */}
+                    <div className="flex-1 min-w-0 relative flex flex-col overflow-hidden">
+                      {/* Background 7 day columns (borders & highlights) */}
+                      <div className="absolute inset-0 grid grid-cols-7 pointer-events-none">
+                        {week.days.map(({ dateStr, isCurrentMonth }, colIdx) => {
+                          const isToday = dateStr === todayStr;
+                          const isSelected = selectedMonthDateStr === dateStr;
+                          const isLastCol = colIdx === 6;
 
-                        return (
-                          <div
-                            key={event.id}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setPreviewEvent(event);
-                            }}
-                            style={{
-                              backgroundColor: isCompleted ? '#f3f4f6' : colorDef.bg,
-                              borderColor: isCompleted ? '#e5e7eb' : colorDef.border,
-                              color: isCompleted ? '#6b7280' : colorDef.text,
-                              filter: isPast ? 'brightness(0.82) saturate(0.85)' : undefined,
-                              opacity: isCompleted ? 0.55 : (isPast ? 0.60 : 1),
-                            }}
-                            className={`px-1 sm:px-1.5 py-0.5 rounded text-[8px] sm:text-[10px] font-medium truncate flex items-center space-x-0.5 sm:space-x-1 border shadow-2xs select-none min-w-0 text-left ${
-                              isCompleted ? 'hover:opacity-85' : 'hover:brightness-95'
-                            }`}
-                            title={`${startStr ? `${startStr} ` : ''}${event.summary}`}
-                          >
-                            <span
-                              className="w-1 h-1 sm:w-1.5 sm:h-1.5 rounded-full shrink-0"
-                              style={{ backgroundColor: colorDef.hex }}
+                          return (
+                            <div
+                              key={dateStr}
+                              className={`h-full min-w-0 transition border-neutral-200 ${
+                                !isLastCol ? 'border-r-[1.5px]' : ''
+                              } ${
+                                isSelected
+                                  ? 'ring-2 ring-inset ring-blue-500/80 bg-blue-50/70 z-10'
+                                  : isToday
+                                  ? 'bg-blue-50/40 ring-1 ring-inset ring-blue-400/50'
+                                  : isCurrentMonth
+                                  ? 'bg-white'
+                                  : 'bg-neutral-50/80'
+                              }`}
                             />
-                            <span className={`truncate text-left ${isCompleted ? 'line-through opacity-75' : ''}`}>
-                              {isTask ? (isCompleted ? '✓ ' : '○ ') : ''}
-                              <span className="hidden sm:inline">{startStr ? `${startStr} ` : ''}</span>
-                              {event.summary}
-                            </span>
+                          );
+                        })}
+                      </div>
+
+                      {/* Day numbers + '+' buttons */}
+                      <div className="relative z-20 grid grid-cols-7 shrink-0">
+                        {week.days.map(({ date, dateStr, isCurrentMonth }) => {
+                          const isToday = dateStr === todayStr;
+                          return (
+                            <div
+                              key={`4w-hdr-${dateStr}`}
+                              onClick={() => handleDayClick(date, dateStr)}
+                              onDoubleClick={(e) => handleDayDoubleClick(e, date, dateStr)}
+                              onTouchEnd={(e) => handleDayTouchEnd(e, date, dateStr)}
+                              className="px-1 sm:px-1.5 pt-1 sm:pt-1.5 pb-0.5 flex items-center justify-between leading-none min-w-0 cursor-pointer touch-manipulation"
+                            >
+                              <span
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setCursorDate(date);
+                                  handleSelectViewMode('dzien');
+                                }}
+                                className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] sm:text-xs font-bold cursor-pointer transition hover:scale-110 hover:ring-2 hover:ring-blue-400 ${
+                                  isToday
+                                    ? 'bg-blue-600 text-white'
+                                    : isCurrentMonth
+                                    ? 'text-neutral-800 hover:bg-neutral-200'
+                                    : 'text-neutral-400 hover:bg-neutral-200'
+                                }`}
+                                title="Kliknij, aby przejść do widoku dnia"
+                              >
+                                {date.getDate()}
+                              </span>
+
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleOpenAddEvent(dateStr);
+                                }}
+                                className="text-[9px] sm:text-[10px] text-neutral-400 hover:text-blue-600 p-0.5 rounded cursor-pointer leading-none"
+                                title="Dodaj wydarzenie"
+                              >
+                                +
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Body: fixed multi-day bars pinned at top of covered days + independently scrollable day cells below */}
+                      <div className="relative z-20 flex-1 min-h-0 overflow-hidden">
+                        {/* Fixed Multi-day continuous bars overlay */}
+                        {multiDayLanes.length > 0 && (
+                          <div className="absolute top-0 left-0 right-0 z-30 pointer-events-none space-y-0.5 pb-0.5">
+                            {multiDayLanes.map((lane, laneIdx) => (
+                              <div key={`4w-multi-lane-${weekIdx}-${laneIdx}`} className="grid grid-cols-7 items-center">
+                                {lane.map((item) => {
+                                  const event = item.event;
+                                  const isTask = isCalendarTaskEvent(event);
+                                  const isCompleted = isTask && isTaskCompleted(event);
+                                  const isPast = isPastEvent(event);
+                                  const fallbackColor = templateColorMap.get(cleanTaskTitle(event.summary).toLowerCase());
+                                  const colorDef = getGoogleEventColor(event, isTask, fallbackColor, calendars);
+                                  const startStr = formatEventStartTime(event);
+                                  const roundCls =
+                                    item.continuesFromPrevWeek && item.continuesToNextWeek
+                                      ? 'rounded-none'
+                                      : item.continuesFromPrevWeek
+                                      ? 'rounded-r rounded-l-none'
+                                      : item.continuesToNextWeek
+                                      ? 'rounded-l rounded-r-none'
+                                      : 'rounded';
+
+                                  return (
+                                    <div
+                                      key={`${event.id}-4w-multi-${weekIdx}`}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setPreviewEvent(event);
+                                      }}
+                                      style={{
+                                        gridColumn: `${item.startCol + 1} / span ${item.spanCols}`,
+                                        gridRow: 1,
+                                        backgroundColor: isCompleted ? '#f3f4f6' : colorDef.hex,
+                                        color: isCompleted ? '#6b7280' : colorDef.contrastText,
+                                        borderColor: isCompleted ? '#d1d5db' : 'rgba(0,0,0,0.08)',
+                                        filter: isPast ? 'brightness(0.82) saturate(0.85)' : undefined,
+                                        opacity: isCompleted ? 0.55 : (isPast ? 0.60 : 1),
+                                      }}
+                                      className={`pointer-events-auto px-1 sm:px-1.5 py-0.5 text-[8px] sm:text-[10px] font-semibold truncate flex items-center space-x-0.5 sm:space-x-1 border shadow-2xs select-none min-w-0 text-left cursor-pointer ${roundCls} ${
+                                        item.continuesFromPrevWeek ? 'ml-0 border-l-0' : 'ml-0.5'
+                                      } ${
+                                        item.continuesToNextWeek ? 'mr-0 border-r-0' : 'mr-0.5'
+                                      } ${
+                                        isCompleted ? 'hover:opacity-85' : 'hover:brightness-95'
+                                      }`}
+                                      title={`${startStr ? `${startStr} ` : ''}${event.summary}`}
+                                    >
+                                      <span className={`truncate text-left ${isCompleted ? 'line-through opacity-75' : ''}`}>
+                                        {isTask ? (isCompleted ? '✓ ' : '○ ') : ''}
+                                        <span className="hidden sm:inline">{!item.continuesFromPrevWeek && startStr ? `${startStr} ` : ''}</span>
+                                        {event.summary}
+                                      </span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            ))}
                           </div>
-                        );
-                      })}
+                        )}
+
+                        {/* 7 Independent Day Columns with per-day vertical scrolling */}
+                        <div className="h-full grid grid-cols-7">
+                          {week.days.map(({ date, dateStr }, colIdx) => {
+                            let colMaxLane = -1;
+                            for (let l = 0; l < multiDayLanes.length; l++) {
+                              if (multiDayLanes[l].some((item) => item.startCol <= colIdx && item.endCol >= colIdx)) {
+                                colMaxLane = l;
+                              }
+                            }
+                            const daySingleEvents = (eventsByDate[dateStr] || []).filter(
+                              (ev) => !multiDayEventIds.has(ev.id)
+                            );
+
+                            return (
+                              <div
+                                key={`4w-col-${dateStr}`}
+                                onClick={() => handleDayClick(date, dateStr)}
+                                onDoubleClick={(e) => handleDayDoubleClick(e, date, dateStr)}
+                                onTouchEnd={(e) => handleDayTouchEnd(e, date, dateStr)}
+                                title="Dwukrotne kliknięcie: ustaw ten dzień w pierwszym wyświetlanym tygodniu"
+                                className="flex flex-col h-full min-h-0 min-w-0 overflow-hidden cursor-pointer touch-manipulation"
+                              >
+                                {/* Fixed spacer matching exact height of fixed multi-day bars covering this day */}
+                                {colMaxLane >= 0 && (
+                                  <div className="shrink-0 space-y-0.5 pb-0.5 pointer-events-none" aria-hidden="true">
+                                    {Array.from({ length: colMaxLane + 1 }).map((_, idx) => (
+                                      <div
+                                        key={`4w-sp-${dateStr}-${idx}`}
+                                        className="px-1 sm:px-1.5 py-0.5 text-[8px] sm:text-[10px] font-semibold truncate flex items-center border invisible select-none"
+                                      >
+                                        <span>&nbsp;</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+
+                                {/* Independently scrollable single-day events list */}
+                                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain day-cell-scrollbar space-y-0.5 px-0.5 pb-0.5">
+                                  {daySingleEvents.map((event) => {
+                                    const isTask = isCalendarTaskEvent(event);
+                                    const isCompleted = isTask && isTaskCompleted(event);
+                                    const isPast = isPastEvent(event);
+                                    const fallbackColor = templateColorMap.get(cleanTaskTitle(event.summary).toLowerCase());
+                                    const colorDef = getGoogleEventColor(event, isTask, fallbackColor, calendars);
+                                    const startStr = formatEventStartTime(event);
+
+                                    return (
+                                      <div
+                                        key={event.id}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setPreviewEvent(event);
+                                        }}
+                                        style={{
+                                          backgroundColor: isCompleted ? '#f3f4f6' : colorDef.bg,
+                                          borderColor: isCompleted ? '#e5e7eb' : colorDef.border,
+                                          color: isCompleted ? '#6b7280' : colorDef.text,
+                                          filter: isPast ? 'brightness(0.82) saturate(0.85)' : undefined,
+                                          opacity: isCompleted ? 0.55 : (isPast ? 0.60 : 1),
+                                        }}
+                                        className={`px-1 sm:px-1.5 py-0.5 rounded text-[8px] sm:text-[10px] font-medium truncate flex items-center space-x-0.5 sm:space-x-1 border shadow-2xs select-none min-w-0 text-left cursor-pointer ${
+                                          isCompleted ? 'hover:opacity-85' : 'hover:brightness-95'
+                                        }`}
+                                        title={`${startStr ? `${startStr} ` : ''}${event.summary}`}
+                                      >
+                                        <span
+                                          className="w-1 h-1 sm:w-1.5 sm:h-1.5 rounded-full shrink-0"
+                                          style={{ backgroundColor: colorDef.hex }}
+                                        />
+                                        <span className={`truncate text-left ${isCompleted ? 'line-through opacity-75' : ''}`}>
+                                          {isTask ? (isCompleted ? '✓ ' : '○ ') : ''}
+                                          <span className="hidden sm:inline">{startStr ? `${startStr} ` : ''}</span>
+                                          {event.summary}
+                                        </span>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
                     </div>
                   </div>
                 );
@@ -3954,140 +4356,289 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
           </div>
         )}
 
-        {/* VIEW 5: Miesiąc (Month view - automatycznie dostosowuje wszystkie tygodnie na ekranie bez przewijania) */}
+        {/* VIEW 5: Miesiąc (Month view with left week numbers strip & continuous multi-day bars) */}
         {viewMode === 'miesiac' && (
           <div className="w-full h-full min-h-0 flex flex-col overflow-hidden">
-            {/* Weekday Names Header */}
-            <div className="grid grid-cols-7 gap-0 text-center font-bold text-[9px] sm:text-xs text-neutral-600 py-1.5 border-b-[1.5px] border-neutral-200 w-full shrink-0">
-              {DAY_NAMES_PL.map((name, idx) => (
-                <div key={name} className="truncate">
-                  <span className="hidden sm:inline">{name}</span>
-                  <span className="sm:hidden">{DAY_NAMES_SHORT_PL[idx]}</span>
-                </div>
-              ))}
+            {/* Weekday Names Header with Left Week Number Strip Header */}
+            <div className="flex w-full shrink-0 border-b-[1.5px] border-neutral-200 bg-neutral-50/60">
+              <div
+                className="w-5 sm:w-7 shrink-0 border-r-[1.5px] border-neutral-200 flex items-center justify-center text-[8px] sm:text-[10px] font-semibold text-neutral-400 select-none"
+                title="Numer tygodnia"
+              >
+                <span className="sm:hidden">T</span>
+                <span className="hidden sm:inline">Tydz</span>
+              </div>
+              <div className="flex-1 grid grid-cols-7 gap-0 text-center font-bold text-[9px] sm:text-xs text-neutral-600 py-1.5 min-w-0">
+                {DAY_NAMES_PL.map((name, idx) => (
+                  <div key={name} className="truncate">
+                    <span className="hidden sm:inline">{name}</span>
+                    <span className="sm:hidden">{DAY_NAMES_SHORT_PL[idx]}</span>
+                  </div>
+                ))}
+              </div>
             </div>
 
-            {/* Month Grid Cells: Wszystkie tygodnie w danym miesiącu mieszczą się na ekranie bez przewijania całego kalendarza */}
+            {/* Month Week Rows: Wszystkie tygodnie w danym miesiącu mieszczą się na ekranie bez przewijania całego kalendarza */}
             <div
               ref={monthScrollRef}
-              className="grid grid-cols-7 gap-0 w-full flex-1 min-h-0 overflow-hidden bg-white"
-              style={{
-                gridTemplateRows: `repeat(${totalMonthWeeks}, minmax(0, 1fr))`,
-              }}
+              className="flex-1 min-h-0 flex flex-col w-full bg-white overflow-hidden"
             >
-              {monthGridDays.map(({ date, dateStr, isCurrentMonth }, idx) => {
-                const isToday = dateStr === todayStr;
-                const isSelected = selectedMonthDateStr === dateStr;
-                const dayEvents = eventsByDate[dateStr] || [];
-                const isLastCol = (idx + 1) % 7 === 0;
-                const isLastRow = idx >= monthGridDays.length - 7;
+              {monthWeeks.map((week, weekIdx) => {
+                const isLastWeekRow = weekIdx === monthWeeks.length - 1;
+                const multiDayLanes = computeWeekEventTracks(week.days, multiDayFilteredEvents);
 
                 return (
                   <div
-                    key={dateStr}
-                    onClick={() => handleSelectMonthDay(date, dateStr)}
-                    className={`h-full min-h-0 p-1 sm:p-1.5 flex flex-col justify-start transition cursor-pointer min-w-0 overflow-hidden relative border-neutral-200 ${
-                      !isLastCol ? 'border-r-[1.5px]' : ''
-                    } ${
-                      !isLastRow ? 'border-b-[1.5px]' : ''
-                    } ${
-                      isSelected
-                        ? 'ring-2 ring-inset ring-blue-500/80 bg-blue-50/70 z-10'
-                        : isToday
-                        ? 'bg-blue-50/35 ring-1 ring-inset ring-blue-400/50 hover:bg-blue-50/55'
-                        : isCurrentMonth
-                        ? 'bg-white hover:bg-blue-50/20'
-                        : 'bg-neutral-50/80 hover:bg-neutral-100/70'
+                    key={`month-row-${weekIdx}`}
+                    className={`flex-1 min-h-0 flex w-full overflow-hidden border-neutral-200 ${
+                      !isLastWeekRow ? 'border-b-[1.5px]' : ''
                     }`}
                   >
-                    <div className="flex items-center justify-between shrink-0 leading-none">
-                      <div className="flex items-center space-x-1">
-                        <span
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setCursorDate(date);
-                            handleSelectViewMode('dzien');
-                          }}
-                          className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] sm:text-xs font-bold cursor-pointer transition hover:scale-110 hover:ring-2 hover:ring-blue-400 ${
-                            isSelected
-                              ? 'bg-blue-600 text-white shadow-xs ring-1 ring-blue-700'
-                              : isToday
-                              ? 'bg-blue-600 text-white'
-                              : isCurrentMonth
-                              ? 'text-neutral-800 hover:bg-neutral-200'
-                              : 'text-neutral-400 hover:bg-neutral-200'
-                          }`}
-                          title="Kliknij, aby przejść do widoku dnia"
-                        >
-                          {date.getDate()}
-                        </span>
-                        {isSelected && (
-                          <span className="hidden xl:inline-block text-[8px] sm:text-[9px] font-bold text-blue-700 bg-blue-100/90 px-1 py-0.2 rounded leading-none">
-                            Wybrany
-                          </span>
-                        )}
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleSelectMonthDay(date, dateStr);
-                          handleOpenAddEvent(dateStr);
-                        }}
-                        className={`text-[9px] sm:text-xs p-0.5 rounded cursor-pointer leading-none flex items-center space-x-0.5 transition ${
-                          isSelected
-                            ? 'text-blue-700 bg-blue-100 hover:bg-blue-200 font-bold px-1.5 py-0.5 shadow-2xs'
-                            : 'text-neutral-400 hover:text-blue-600 hover:bg-neutral-100'
-                        }`}
-                        title={`Utwórz wydarzenie w tym dniu (${dateStr})`}
-                      >
-                        <Plus className="w-3 h-3" />
-                        {isSelected && <span className="hidden md:inline text-[9px] sm:text-[10px] font-semibold">Utwórz</span>}
-                      </button>
+                    {/* Left Narrow Week Number Cell */}
+                    <div
+                      onClick={() => {
+                        setCursorDate(week.days[0].date);
+                        handleSelectViewMode('tydzien');
+                      }}
+                      title={`Tydzień ${week.weekNumber} — kliknij, aby otworzyć widok tygodnia`}
+                      className="w-5 sm:w-7 shrink-0 border-r-[1.5px] border-neutral-200 bg-neutral-50/70 hover:bg-blue-50/60 flex items-start justify-center pt-1.5 sm:pt-2 cursor-pointer transition-colors select-none"
+                    >
+                      <span className="text-[9px] sm:text-[11px] font-bold text-neutral-500 hover:text-blue-600 leading-none">
+                        {week.weekNumber}
+                      </span>
                     </div>
 
-                    {/* Events chips list (przewijanie wewnątrz dnia, jeśli wydarzeń jest więcej) */}
-                    <div className="space-y-0.5 mt-0.5 flex-1 min-h-0 overflow-y-auto pr-0.5 day-cell-scrollbar">
-                      {dayEvents.map((event) => {
-                        const isTask = isCalendarTaskEvent(event);
-                        const isCompleted = isTask && isTaskCompleted(event);
-                        const isPast = isPastEvent(event);
-                        const fallbackColor = templateColorMap.get(cleanTaskTitle(event.summary).toLowerCase());
-                        const colorDef = getGoogleEventColor(event, isTask, fallbackColor, calendars);
-                        const startStr = formatEventStartTime(event);
+                    {/* 7-Day Row */}
+                    <div className="flex-1 min-w-0 relative flex flex-col overflow-hidden">
+                      {/* Background 7 day columns */}
+                      <div className="absolute inset-0 grid grid-cols-7 pointer-events-none">
+                        {week.days.map(({ dateStr, isCurrentMonth }, colIdx) => {
+                          const isToday = dateStr === todayStr;
+                          const isSelected = selectedMonthDateStr === dateStr;
+                          const isLastCol = colIdx === 6;
 
-                        return (
-                          <div
-                            key={event.id}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setPreviewEvent(event);
-                            }}
-                            style={{
-                              backgroundColor: isCompleted ? '#f3f4f6' : colorDef.bg,
-                              borderColor: isCompleted ? '#e5e7eb' : colorDef.border,
-                              color: isCompleted ? '#6b7280' : colorDef.text,
-                              filter: isPast ? 'brightness(0.82) saturate(0.85)' : undefined,
-                              opacity: isCompleted ? 0.55 : (isPast ? 0.60 : 1),
-                            }}
-                            className={`px-1 sm:px-1.5 py-0.5 rounded text-[8px] sm:text-[11px] font-medium truncate flex items-center space-x-0.5 sm:space-x-1 cursor-pointer border shadow-2xs select-none min-w-0 text-left ${
-                              isCompleted ? 'hover:opacity-85' : 'hover:brightness-95'
-                            }`}
-                            title={`${startStr ? `${startStr} ` : ''}${event.summary}`}
-                          >
-                            <span
-                              className="w-1 h-1 sm:w-1.5 sm:h-1.5 rounded-full shrink-0"
-                              style={{ backgroundColor: colorDef.hex }}
+                          return (
+                            <div
+                              key={dateStr}
+                              className={`h-full min-w-0 transition border-neutral-200 ${
+                                !isLastCol ? 'border-r-[1.5px]' : ''
+                              } ${
+                                isSelected
+                                  ? 'ring-2 ring-inset ring-blue-500/80 bg-blue-50/70 z-10'
+                                  : isToday
+                                  ? 'bg-blue-50/35 ring-1 ring-inset ring-blue-400/50'
+                                  : isCurrentMonth
+                                  ? 'bg-white'
+                                  : 'bg-neutral-50/80'
+                              }`}
                             />
-                            <span className={`truncate text-left ${isCompleted ? 'line-through opacity-75' : ''}`}>
-                              {isTask ? (isCompleted ? '✓ ' : '○ ') : ''}
-                              <span className="hidden sm:inline">{startStr ? `${startStr} ` : ''}</span>
-                              {event.summary}
-                            </span>
+                          );
+                        })}
+                      </div>
+
+                      {/* Day numbers + '+' buttons */}
+                      <div className="relative z-20 grid grid-cols-7 shrink-0">
+                        {week.days.map(({ date, dateStr, isCurrentMonth }) => {
+                          const isToday = dateStr === todayStr;
+                          const isSelected = selectedMonthDateStr === dateStr;
+
+                          return (
+                            <div
+                              key={`m-hdr-${dateStr}`}
+                              onClick={() => handleSelectMonthDay(date, dateStr)}
+                              className="px-1 sm:px-1.5 pt-1 sm:pt-1.5 pb-0.5 flex items-center justify-between leading-none min-w-0 cursor-pointer"
+                            >
+                              <div className="flex items-center space-x-1">
+                                <span
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setCursorDate(date);
+                                    handleSelectViewMode('dzien');
+                                  }}
+                                  className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] sm:text-xs font-bold cursor-pointer transition hover:scale-110 hover:ring-2 hover:ring-blue-400 ${
+                                    isSelected
+                                      ? 'bg-blue-600 text-white shadow-xs ring-1 ring-blue-700'
+                                      : isToday
+                                      ? 'bg-blue-600 text-white'
+                                      : isCurrentMonth
+                                      ? 'text-neutral-800 hover:bg-neutral-200'
+                                      : 'text-neutral-400 hover:bg-neutral-200'
+                                  }`}
+                                  title="Kliknij, aby przejść do widoku dnia"
+                                >
+                                  {date.getDate()}
+                                </span>
+                                {isSelected && (
+                                  <span className="hidden xl:inline-block text-[8px] sm:text-[9px] font-bold text-blue-700 bg-blue-100/90 px-1 py-0.2 rounded leading-none">
+                                    Wybrany
+                                  </span>
+                                )}
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleSelectMonthDay(date, dateStr);
+                                  handleOpenAddEvent(dateStr);
+                                }}
+                                className={`text-[9px] sm:text-xs p-0.5 rounded cursor-pointer leading-none flex items-center space-x-0.5 transition ${
+                                  isSelected
+                                    ? 'text-blue-700 bg-blue-100 hover:bg-blue-200 font-bold px-1.5 py-0.5 shadow-2xs'
+                                    : 'text-neutral-400 hover:text-blue-600 hover:bg-neutral-100'
+                                }`}
+                                title={`Utwórz wydarzenie w tym dniu (${dateStr})`}
+                              >
+                                <Plus className="w-3 h-3" />
+                                {isSelected && <span className="hidden md:inline text-[9px] sm:text-[10px] font-semibold">Utwórz</span>}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Body: fixed multi-day bars pinned at top of covered days + independently scrollable day cells below */}
+                      <div className="relative z-20 flex-1 min-h-0 overflow-hidden">
+                        {/* Fixed Multi-day continuous bars overlay */}
+                        {multiDayLanes.length > 0 && (
+                          <div className="absolute top-0 left-0 right-0 z-30 pointer-events-none space-y-0.5 pb-0.5">
+                            {multiDayLanes.map((lane, laneIdx) => (
+                              <div key={`m-multi-lane-${weekIdx}-${laneIdx}`} className="grid grid-cols-7 items-center">
+                                {lane.map((item) => {
+                                  const event = item.event;
+                                  const isTask = isCalendarTaskEvent(event);
+                                  const isCompleted = isTask && isTaskCompleted(event);
+                                  const isPast = isPastEvent(event);
+                                  const fallbackColor = templateColorMap.get(cleanTaskTitle(event.summary).toLowerCase());
+                                  const colorDef = getGoogleEventColor(event, isTask, fallbackColor, calendars);
+                                  const startStr = formatEventStartTime(event);
+                                  const roundCls =
+                                    item.continuesFromPrevWeek && item.continuesToNextWeek
+                                      ? 'rounded-none'
+                                      : item.continuesFromPrevWeek
+                                      ? 'rounded-r rounded-l-none'
+                                      : item.continuesToNextWeek
+                                      ? 'rounded-l rounded-r-none'
+                                      : 'rounded';
+
+                                  return (
+                                    <div
+                                      key={`${event.id}-m-multi-${weekIdx}`}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setPreviewEvent(event);
+                                      }}
+                                      style={{
+                                        gridColumn: `${item.startCol + 1} / span ${item.spanCols}`,
+                                        gridRow: 1,
+                                        backgroundColor: isCompleted ? '#f3f4f6' : colorDef.hex,
+                                        color: isCompleted ? '#6b7280' : colorDef.contrastText,
+                                        borderColor: isCompleted ? '#d1d5db' : 'rgba(0,0,0,0.08)',
+                                        filter: isPast ? 'brightness(0.82) saturate(0.85)' : undefined,
+                                        opacity: isCompleted ? 0.55 : (isPast ? 0.60 : 1),
+                                      }}
+                                      className={`pointer-events-auto px-1 sm:px-1.5 py-0.5 text-[8px] sm:text-[11px] font-semibold truncate flex items-center space-x-0.5 sm:space-x-1 cursor-pointer border shadow-2xs select-none min-w-0 text-left ${roundCls} ${
+                                        item.continuesFromPrevWeek ? 'ml-0 border-l-0' : 'ml-0.5'
+                                      } ${
+                                        item.continuesToNextWeek ? 'mr-0 border-r-0' : 'mr-0.5'
+                                      } ${
+                                        isCompleted ? 'hover:opacity-85' : 'hover:brightness-95'
+                                      }`}
+                                      title={`${startStr ? `${startStr} ` : ''}${event.summary}`}
+                                    >
+                                      <span className={`truncate text-left ${isCompleted ? 'line-through opacity-75' : ''}`}>
+                                        {isTask ? (isCompleted ? '✓ ' : '○ ') : ''}
+                                        <span className="hidden sm:inline">{!item.continuesFromPrevWeek && startStr ? `${startStr} ` : ''}</span>
+                                        {event.summary}
+                                      </span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            ))}
                           </div>
-                        );
-                      })}
+                        )}
+
+                        {/* 7 Independent Day Columns with per-day vertical scrolling */}
+                        <div className="h-full grid grid-cols-7">
+                          {week.days.map(({ date, dateStr }, colIdx) => {
+                            let colMaxLane = -1;
+                            for (let l = 0; l < multiDayLanes.length; l++) {
+                              if (multiDayLanes[l].some((item) => item.startCol <= colIdx && item.endCol >= colIdx)) {
+                                colMaxLane = l;
+                              }
+                            }
+                            const daySingleEvents = (eventsByDate[dateStr] || []).filter(
+                              (ev) => !multiDayEventIds.has(ev.id)
+                            );
+
+                            return (
+                              <div
+                                key={`m-col-${dateStr}`}
+                                onClick={() => handleSelectMonthDay(date, dateStr)}
+                                className="flex flex-col h-full min-h-0 min-w-0 overflow-hidden cursor-pointer"
+                              >
+                                {/* Fixed spacer matching exact height of fixed multi-day bars covering this day */}
+                                {colMaxLane >= 0 && (
+                                  <div className="shrink-0 space-y-0.5 pb-0.5 pointer-events-none" aria-hidden="true">
+                                    {Array.from({ length: colMaxLane + 1 }).map((_, idx) => (
+                                      <div
+                                        key={`m-sp-${dateStr}-${idx}`}
+                                        className="px-1 sm:px-1.5 py-0.5 text-[8px] sm:text-[11px] font-semibold truncate flex items-center border invisible select-none"
+                                      >
+                                        <span>&nbsp;</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+
+                                {/* Independently scrollable single-day events list */}
+                                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain day-cell-scrollbar space-y-0.5 px-0.5 pb-0.5">
+                                  {daySingleEvents.map((event) => {
+                                    const isTask = isCalendarTaskEvent(event);
+                                    const isCompleted = isTask && isTaskCompleted(event);
+                                    const isPast = isPastEvent(event);
+                                    const fallbackColor = templateColorMap.get(cleanTaskTitle(event.summary).toLowerCase());
+                                    const colorDef = getGoogleEventColor(event, isTask, fallbackColor, calendars);
+                                    const startStr = formatEventStartTime(event);
+
+                                    return (
+                                      <div
+                                        key={event.id}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setPreviewEvent(event);
+                                        }}
+                                        style={{
+                                          backgroundColor: isCompleted ? '#f3f4f6' : colorDef.bg,
+                                          borderColor: isCompleted ? '#e5e7eb' : colorDef.border,
+                                          color: isCompleted ? '#6b7280' : colorDef.text,
+                                          filter: isPast ? 'brightness(0.82) saturate(0.85)' : undefined,
+                                          opacity: isCompleted ? 0.55 : (isPast ? 0.60 : 1),
+                                        }}
+                                        className={`px-1 sm:px-1.5 py-0.5 rounded text-[8px] sm:text-[11px] font-medium truncate flex items-center space-x-0.5 sm:space-x-1 cursor-pointer border shadow-2xs select-none min-w-0 text-left ${
+                                          isCompleted ? 'hover:opacity-85' : 'hover:brightness-95'
+                                        }`}
+                                        title={`${startStr ? `${startStr} ` : ''}${event.summary}`}
+                                      >
+                                        <span
+                                          className="w-1 h-1 sm:w-1.5 sm:h-1.5 rounded-full shrink-0"
+                                          style={{ backgroundColor: colorDef.hex }}
+                                        />
+                                        <span className={`truncate text-left ${isCompleted ? 'line-through opacity-75' : ''}`}>
+                                          {isTask ? (isCompleted ? '✓ ' : '○ ') : ''}
+                                          <span className="hidden sm:inline">{startStr ? `${startStr} ` : ''}</span>
+                                          {event.summary}
+                                        </span>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
                     </div>
                   </div>
                 );
