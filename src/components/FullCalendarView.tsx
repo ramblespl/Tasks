@@ -1482,6 +1482,13 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
   };
   const formatDateDDMMYYYY = formatDateDot;
 
+  // Helper to format date as DD.MM.RR (np. 21.10.26) for compact mobile headers
+  const formatDateShortDot = (d: Date): string => {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const shortYear = String(d.getFullYear()).slice(-2);
+    return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${shortYear}`;
+  };
+
   // Title for current header based on viewMode
   // User requirements:
   // widok miesiąc - nazwa miesiąca (małymi literami)
@@ -1543,14 +1550,14 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
       const start = getStartOfWeek(cursorDate);
       const end = new Date(start);
       end.setDate(end.getDate() + 6);
-      return `${formatDateDot(start)} – ${formatDateDot(end)}`;
+      return `${formatDateShortDot(start)} – ${formatDateShortDot(end)}`;
     }
 
     if (viewMode === '2tygodnie') {
       const start = twoWeeksStartDate;
       const end = new Date(start);
       end.setDate(end.getDate() + 13);
-      return `${formatDateDot(start)} – ${formatDateDot(end)}`;
+      return `${formatDateShortDot(start)} – ${formatDateShortDot(end)}`;
     }
 
     if (viewMode === '4tygodnie') {
@@ -1794,6 +1801,25 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
           <X className="w-3.5 h-3.5" />
         </button>
       </div>
+
+      {/* Przewijanie siatki godzinowej do domyślnego zakresu 6:00–20:00 (nad sekcją Akcje) */}
+      {(viewMode === '2tygodnie' || viewMode === 'tydzien' || viewMode === 'dzien') && (
+        <div className="space-y-1.5">
+          <button
+            type="button"
+            id="btn-cal-menu-hours-6-20"
+            onClick={() => {
+              handleScrollToDefaultHours();
+              setShowCalendarControlsMenu(false);
+            }}
+            className="w-full inline-flex items-center justify-center space-x-1.5 px-2.5 py-1.5 bg-neutral-100 hover:bg-neutral-200 active:bg-neutral-300 text-neutral-800 border border-neutral-250 rounded-lg text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+            title="Przewiń siatkę do domyślnych godzin 6:00 – 20:00"
+          >
+            <Clock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+            <span>6–20</span>
+          </button>
+        </div>
+      )}
 
       {/* 1. Szybkie akcje (Nowe wydarzenie, Odśwież) */}
       <div className="space-y-1.5">
@@ -2684,19 +2710,6 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
               >
                 T
               </button>
-              {/* Przycisk 6-20 wyświetlany TYLKO w widoku 2 tygodnie, po prawej stronie od przycisku T, a przed datą */}
-              {viewMode === '2tygodnie' && (
-                <button
-                  type="button"
-                  id="btn-scroll-hours-6-20-mobile"
-                  onClick={handleScrollToDefaultHours}
-                  className="inline-flex items-center space-x-0.5 px-1 py-0.5 rounded-md bg-neutral-100 hover:bg-neutral-200 active:bg-neutral-300 text-neutral-700 border border-neutral-300 text-[9px] xs:text-[10px] font-semibold transition cursor-pointer shrink-0 ml-0.5"
-                  title="Przewiń siatkę do domyślnych godzin 6:00 – 20:00"
-                >
-                  <Clock className="w-2.5 h-2.5 text-blue-600 shrink-0" />
-                  <span>6–20</span>
-                </button>
-              )}
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0 ml-auto min-w-0 pl-1">
@@ -2826,19 +2839,6 @@ export const FullCalendarView: React.FC<FullCalendarViewProps> = ({
               >
                 T
               </button>
-              {/* Przycisk 6-20 wyświetlany TYLKO w widoku 2 tygodnie, po prawej stronie od przycisku T, a przed datą */}
-              {viewMode === '2tygodnie' && (
-                <button
-                  type="button"
-                  id="btn-scroll-hours-6-20-desktop"
-                  onClick={handleScrollToDefaultHours}
-                  className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-neutral-100 hover:bg-neutral-200 active:bg-neutral-300 text-neutral-700 hover:text-neutral-900 border border-neutral-300 text-xs font-semibold shadow-2xs transition cursor-pointer ml-1"
-                  title="Przewiń siatkę do domyślnych godzin 6:00 – 20:00"
-                >
-                  <Clock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                  <span>6–20</span>
-                </button>
-              )}
             </div>
 
             {/* Wyświetlany zakres dat + numer tygodnia w kółku dla widoku tydzień / 2 tygodnie */}
